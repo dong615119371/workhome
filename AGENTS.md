@@ -16,14 +16,24 @@
   - `compiler.ts` — adaptive Markdown compiler (pure trees -> indented outline; DAG/cycles -> Mermaid `flowchart LR` + Kahn layers + neighborhood)
   - `edgeRouter.ts` — pure edge router (port locking, port spreading, parallel separation, obstacle bypass)
   - `alignmentGuides.ts` — smart guide snapping calculation
+  - `canvasLayout.ts` — pure layered DAG/grid auto-layout, card size estimation, bounds, and port inference
+  - `canvasMutation.ts` — strict non-destructive append-only canvas mutation engine & visual preset validators
+- `src/cli/` — standalone AI Agent CLI (`workhome`, bundled to `out/main/cli.js`):
+  - `index.ts` — Node CLI entrypoint (piped stdin + exit code wiring)
+  - `commands.ts` — pure testable `runCli()` dispatcher (read/compile/create/duplicate/propose/card/edge + destructive verb guard)
+  - `argParser.ts` — zero-dependency argv parser
+  - `docs.ts` — `--help` collaboration protocol & machine-readable `schema` payload
 - `src/main/` — Electron main process:
-  - `index.ts` — window creation, `<webview>` hardening, IPC handler wiring
+  - `index.ts` — window creation, `<webview>` hardening, IPC handler wiring, workspace watcher lifecycle
+  - `cliShim.ts` — generates session-scoped `<userData>/cli-bin/workhome(.cmd)` wrappers (`ELECTRON_RUN_AS_NODE=1`)
   - `fs/` — workspace filesystem services:
     - `pathGuard.ts` — `assertInsideWorkspace`, `atomicWriteFileSync`, filename sanitizers
     - `starterCanvas.ts` — starter & empty `CanvasDoc` builders
     - `canvasFiles.ts` — `.canvas` CRUD, duplicate/rename, compiled Markdown & snapshot rotation
     - `workspaceFiles.ts` — workspace directory listing, bounded BFS search, text/image/binary read & file CRUD
     - `gitService.ts` — `git status` summary & per-file/untracked diff
+    - `sessionState.ts` — `.workbench/state.json` live active-canvas state for CLI discovery
+    - `workspaceWatcher.ts` — debounced `.canvas` `fs.watch` with self-write suppression
     - `index.ts` — barrel re-export
   - `ptyManager.ts` — `node-pty` ConPTY sessions & Windows process-tree cleanup
   - `localPreviewServer.ts` — `127.0.0.1` workspace static preview HTTP server
@@ -45,13 +55,15 @@
     - `WorkspaceSidebar.tsx`, `TerminalPane.tsx`, `SettingsDialog.tsx`, `CommandPalette.tsx`
     - `right-dock/` — `RightDock.tsx`, `FileExplorerPane.tsx`, `FileViewerPane.tsx`, `BrowserPane.tsx`, `CompilePreviewPane.tsx`, `GitReviewPane.tsx`, `NewTabLauncher.tsx`
   - `lib/ime.ts` — CJK IME composition guard
-- `tests/` — Vitest suites for `shared`, `canvasCodec`, and `src/main/fs`
+- `tests/` — Vitest suites for `shared`, `canvasCodec`, `src/main/fs`, `canvasMutation`, and `src/cli`
 
 ## Change-to-File Index
 
 | Task | Inspect & Edit |
 | --- | --- |
 | `.canvas` schema, CID format, node/edge serialization | `src/shared/types.ts`, `src/renderer/src/store/canvasCodec.ts`, `src/main/fs/canvasFiles.ts` |
+| AI Agent CLI (`workhome`), auto-layout, non-destructive append | `src/cli/*`, `src/shared/canvasLayout.ts`, `src/shared/canvasMutation.ts`, `src/main/cliShim.ts` |
+| Live external `.canvas` hot-reload & active-canvas sync | `src/main/fs/workspaceWatcher.ts`, `src/main/fs/sessionState.ts`, `src/main/index.ts`, `src/renderer/src/store/slices/workspaceSlice.ts` |
 | Graph edits, undo/redo, copy/paste, card/edge mutations | `src/renderer/src/store/slices/canvasSlice.ts`, `src/renderer/src/components/CardNode.tsx`, `SemanticEdge.tsx` |
 | Canvas right-click menu, bottom toolbar, shortcuts, arrow markers | `src/renderer/src/components/canvas/*`, `src/renderer/src/components/CanvasView.tsx` |
 | Edge routing or smart alignment guides | `src/shared/edgeRouter.ts`, `src/shared/alignmentGuides.ts`, `SemanticEdge.tsx`, `CanvasView.tsx` |
@@ -69,7 +81,8 @@
 5. **Write atomically**: persist `.canvas`, compiled Markdown, and edited workspace files via `atomicWriteFileSync()` (temp file + `fs.renameSync`).
 6. **Guard CJK IME input**: check `isImeEvent(e, composingRef.current)` (`src/renderer/src/lib/ime.ts`) on `Enter` / `Escape` handlers inside card/edge/dialog text inputs.
 7. **Keep `<webview>` hardened**: preserve `nodeIntegration: false`, `contextIsolation: true`, `sandbox: true`, and `http(s)`-only URL checks in `src/main/index.ts`.
-8. **Scope boundaries**: keep `src/shared/edgeRouter.ts` and `src/shared/compiler.ts` zero-dependency; leave gitignored `misc/` untouched unless explicitly asked.
+8. **Keep CLI strictly non-destructive**: `src/cli/*` and `src/shared/canvasMutation.ts` only create new canvases or append new cards/edges; never mutate or delete pre-existing canvases, cards, or edges via CLI.
+9. **Scope boundaries**: keep `src/shared/*` zero-dependency; leave gitignored `misc/` untouched unless explicitly asked.
 
 ## Completion Criteria
 

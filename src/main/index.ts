@@ -4,7 +4,9 @@ import path from 'path'
 import type { CanvasDoc, PtySpawnOptions } from '@shared/types'
 import { PtyManager } from './ptyManager'
 import { LocalPreviewServer } from './localPreviewServer'
+import { ensureCliBinDir } from './cliShim'
 import {
+  WorkspaceWatcher,
   assertInsideWorkspace,
   createCanvasInWorkspace,
   createWorkspaceFile,
@@ -23,7 +25,8 @@ import {
   saveCanvasFile,
   saveWorkspaceTextFile,
   searchWorkspaceFiles,
-  writeCompiledMarkdown
+  writeCompiledMarkdown,
+  writeWorkspaceSessionState
 } from './fs'
 
 interface AppPrefs {
@@ -33,6 +36,8 @@ interface AppPrefs {
 let mainWindow: BrowserWindow | null = null
 let ptyManager: PtyManager | null = null
 let previewServer: LocalPreviewServer | null = null
+let workspaceWatcher: WorkspaceWatcher | null = null
+let cliBinDir: string | null = null
 let activeWorkspaceFolder = ''
 
 function requireActiveWorkspace(): string {
@@ -148,6 +153,13 @@ function createWindow(): void {
 
 function registerIpc(): void {
   previewServer = new LocalPreviewServer(() => requireActiveWorkspace())
+  cliBinDir = ensureCliBinDir(app.getPath('userData'), app.getAppPath())
+
+  workspaceWatcher = new WorkspaceWatcher((event) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('workspace:externalChange', event)
+    }
+  })
 
   ptyManager = new PtyManager(
     (sessionId, data) => {
@@ -159,6 +171,17 @@ function registerIpc(): void {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('pty:exit', { sessionId, exitCode, signal })
       }
+    },
+    {
+      getExtraEnv: () => ({
+        WORKHOME_WORKSPACE: requireActiveWorkspace()
+      }),
+      getPrependPath: () => {
+        if (!cliBinDir) {
+          cliBinDir = ensureCliBinDir(app.getPath('userData'), app.getAppPath())
+        }
+        return cliBinDir
+      }
     }
   )
 
@@ -166,6 +189,7 @@ function registerIpc(): void {
     const folder = getDefaultWorkspaceFolder()
     activeWorkspaceFolder = folder
     const info = ensureWorkspaceReady(folder, true)
+    workspaceWatcher?.watch(folder)
     savePrefs({ lastWorkspace: folder })
     return info
   })
@@ -180,7 +204,15 @@ function registerIpc(): void {
     const folder = res.filePaths[0]
     activeWorkspaceFolder = folder
     savePrefs({ lastWorkspace: folder })
-    return ensureWorkspaceReady(folder, false)
+    const info = ensureWorkspaceReady(folder, false)
+    workspaceWatcher?.watch(folder)
+    return info
+  })
+
+  ipcMain.handle('workspace:setActiveCanvas', (_e, filePath: string | null, canvasName: string) => {
+    const folder = requireActiveWorkspace()
+    const safePath = filePath ? assertInsideWorkspace(folder, filePath) : null
+    writeWorkspaceSessionState(folder, safePath, canvasName)
   })
 
   ipcMain.handle('workspace:listCanvases', () => {
@@ -192,20 +224,31 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('workspace:saveCanvas', (_e, filePath: string, doc: CanvasDoc) => {
-    saveCanvasFile(filePath, doc, requireActiveWorkspace())
+    const folder = requireActiveWorkspace()
+    const safePath = assertInsideWorkspace(folder, filePath)
+    workspaceWatcher?.markInternalWrite(safePath)
+    saveCanvasFile(safePath, doc, folder)
     return { ok: true }
   })
 
   ipcMain.handle('workspace:createCanvas', (_e, _folderPath: string, name: string) => {
-    return createCanvasInWorkspace(requireActiveWorkspace(), name)
+    const res = createCanvasInWorkspace(requireActiveWorkspace(), name)
+    workspaceWatcher?.markInternalWrite(res.summary.fullPath)
+    return res
   })
 
   ipcMain.handle('workspace:renameCanvas', (_e, oldPath: string, newName: string) => {
-    return renameCanvasFile(oldPath, newName, requireActiveWorkspace())
+    const folder = requireActiveWorkspace()
+    workspaceWatcher?.markInternalWrite(oldPath)
+    const updated = renameCanvasFile(oldPath, newName, folder)
+    workspaceWatcher?.markInternalWrite(updated.fullPath)
+    return updated
   })
 
   ipcMain.handle('workspace:duplicateCanvas', (_e, filePath: string) => {
-    return duplicateCanvasFile(filePath, requireActiveWorkspace())
+    const res = duplicateCanvasFile(filePath, requireActiveWorkspace())
+    workspaceWatcher?.markInternalWrite(res.summary.fullPath)
+    return res
   })
 
   ipcMain.handle('fs:trashPath', async (_e, targetPath: string) => {
@@ -213,6 +256,7 @@ function registerIpc(): void {
     if (path.resolve(safe).toLowerCase() === path.resolve(requireActiveWorkspace()).toLowerCase()) {
       throw new Error('不能删除当前工作区根目录')
     }
+    workspaceWatcher?.markInternalWrite(safe)
     await shell.trashItem(safe)
     return { ok: true }
   })
@@ -367,11 +411,13 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   ptyManager?.killAll()
   previewServer?.close()
+  workspaceWatcher?.close()
 })
 
 app.on('window-all-closed', () => {
   ptyManager?.killAll()
   previewServer?.close()
+  workspaceWatcher?.close()
   if (process.platform !== 'darwin') {
     app.quit()
   }

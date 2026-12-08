@@ -35,6 +35,7 @@ export function App(): React.JSX.Element {
   const setCommandPaletteOpen = useWorkbenchStore((s) => s.setCommandPaletteOpen)
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen)
   const initWorkspace = useWorkbenchStore((s) => s.initWorkspace)
+  const handleExternalFsChange = useWorkbenchStore((s) => s.handleExternalFsChange)
   const workspaceFolder = useWorkbenchStore((s) => s.workspaceFolder)
   const activeCanvasName = useWorkbenchStore((s) => s.activeCanvasName)
   const settings = useWorkbenchStore((s) => s.settings)
@@ -63,6 +64,12 @@ export function App(): React.JSX.Element {
   React.useEffect(() => {
     void initWorkspace()
   }, [initWorkspace])
+
+  React.useEffect(() => {
+    return window.workbench.onWorkspaceExternalChange((event) => {
+      void handleExternalFsChange(event)
+    })
+  }, [handleExternalFsChange])
 
   React.useEffect(() => {
     const onResize = (): void => {

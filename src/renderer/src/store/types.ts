@@ -7,7 +7,8 @@ import type {
   EdgeColorPreset,
   EdgeStrokePattern,
   ThemeMode,
-  WorkbenchSettings
+  WorkbenchSettings,
+  WorkspaceExternalChangeEvent
 } from '@shared/types'
 
 export interface CardNodeData extends Record<string, unknown> {
@@ -77,6 +78,7 @@ export interface WorkspaceSlice {
   selectWorkspaceFolder: () => Promise<void>
   refreshCanvases: () => Promise<void>
   syncAfterFileSystemMutation: (removedOrMovedPath?: string) => Promise<void>
+  handleExternalFsChange: (event: WorkspaceExternalChangeEvent) => Promise<void>
   openCanvas: (filePath: string, opts?: { skipSaveCurrent?: boolean }) => Promise<void>
   createCanvas: (name: string) => Promise<void>
   renameCanvas: (filePath: string, newName: string) => Promise<void>

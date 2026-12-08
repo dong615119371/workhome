@@ -26,3 +26,10 @@ export {
   searchWorkspaceFiles
 } from './workspaceFiles'
 export { getGitFileDiff, getGitSummary } from './gitService'
+export {
+  getWorkspaceStateFilePath,
+  readWorkspaceSessionState,
+  writeWorkspaceSessionState,
+  type WorkspaceSessionState
+} from './sessionState'
+export { WorkspaceWatcher } from './workspaceWatcher'

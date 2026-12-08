@@ -1,6 +1,7 @@
 import { execFile } from 'child_process'
 import fs from 'fs'
 import os from 'os'
+import path from 'path'
 import type { IPty } from 'node-pty'
 import type { PtySpawnOptions } from '@shared/types'
 
@@ -40,16 +41,23 @@ function killProcessTreeWindows(pid: number): void {
   }
 }
 
+export interface PtyEnvOptions {
+  getExtraEnv?: () => Record<string, string>
+  getPrependPath?: () => string | null
+}
+
 export class PtyManager {
   private sessions = new Map<string, PtySession>()
   private seq = 0
   private onDataCb: DataCallback
   private onExitCb: ExitCallback
+  private envOptions: PtyEnvOptions
   private ptyModule: typeof import('node-pty') | null = null
 
-  constructor(onData: DataCallback, onExit: ExitCallback) {
+  constructor(onData: DataCallback, onExit: ExitCallback, envOptions: PtyEnvOptions = {}) {
     this.onDataCb = onData
     this.onExitCb = onExit
+    this.envOptions = envOptions
   }
 
   private loadNodePty(): typeof import('node-pty') {
@@ -74,6 +82,28 @@ export class PtyManager {
     }
     env.TERM = 'xterm-256color'
     env.COLORTERM = 'truecolor'
+
+    const extraEnv = this.envOptions.getExtraEnv?.()
+    if (extraEnv) {
+      for (const [k, v] of Object.entries(extraEnv)) {
+        if (v !== undefined) env[k] = v
+      }
+    }
+
+    const prependDir = this.envOptions.getPrependPath?.()
+    if (prependDir) {
+      const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'PATH'
+      const curPath = env[pathKey] ?? ''
+      const segments = curPath.split(path.delimiter).filter(Boolean)
+      const alreadyPresent = segments.some(
+        (seg) => path.resolve(seg).toLowerCase() === path.resolve(prependDir).toLowerCase()
+      )
+      env[pathKey] = alreadyPresent
+        ? curPath
+        : curPath
+          ? `${prependDir}${path.delimiter}${curPath}`
+          : prependDir
+    }
 
     const ptyProc = nodePty.spawn(file, args, {
       name: 'xterm-256color',

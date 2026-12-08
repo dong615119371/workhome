@@ -8,6 +8,7 @@ import type {
   PtyDataEvent,
   PtyExitEvent,
   PtySpawnOptions,
+  WorkspaceExternalChangeEvent,
   WorkspaceFileContent,
   WorkspaceFileEntry,
   WorkspaceInfo
@@ -16,6 +17,7 @@ import type {
 export interface WorkbenchApi {
   initDefaultWorkspace: () => Promise<WorkspaceInfo>
   selectWorkspaceFolder: () => Promise<WorkspaceInfo | null>
+  setActiveCanvas: (filePath: string | null, canvasName: string) => Promise<void>
   listCanvases: (folderPath: string) => Promise<WorkspaceInfo>
   readCanvas: (filePath: string) => Promise<CanvasDoc>
   saveCanvas: (filePath: string, doc: CanvasDoc) => Promise<{ ok: boolean }>
@@ -75,11 +77,14 @@ export interface WorkbenchApi {
   onPtyData: (cb: (event: PtyDataEvent) => void) => () => void
   onPtyExit: (cb: (event: PtyExitEvent) => void) => () => void
   onBrowserOpenTab: (cb: (url: string) => void) => () => void
+  onWorkspaceExternalChange: (cb: (event: WorkspaceExternalChangeEvent) => void) => () => void
 }
 
 const api: WorkbenchApi = {
   initDefaultWorkspace: () => ipcRenderer.invoke('workspace:initDefault'),
   selectWorkspaceFolder: () => ipcRenderer.invoke('workspace:selectFolder'),
+  setActiveCanvas: (filePath, canvasName) =>
+    ipcRenderer.invoke('workspace:setActiveCanvas', filePath, canvasName),
   listCanvases: (folderPath) => ipcRenderer.invoke('workspace:listCanvases', folderPath),
   readCanvas: (filePath) => ipcRenderer.invoke('workspace:readCanvas', filePath),
   saveCanvas: (filePath, doc) => ipcRenderer.invoke('workspace:saveCanvas', filePath, doc),
@@ -132,6 +137,14 @@ const api: WorkbenchApi = {
     const listener = (_e: Electron.IpcRendererEvent, url: string): void => cb(url)
     ipcRenderer.on('browser:openTab', listener)
     return () => ipcRenderer.removeListener('browser:openTab', listener)
+  },
+  onWorkspaceExternalChange: (cb) => {
+    const listener = (
+      _e: Electron.IpcRendererEvent,
+      payload: WorkspaceExternalChangeEvent
+    ): void => cb(payload)
+    ipcRenderer.on('workspace:externalChange', listener)
+    return () => ipcRenderer.removeListener('workspace:externalChange', listener)
   }
 }
 

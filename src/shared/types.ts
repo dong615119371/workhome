@@ -84,6 +84,12 @@ export interface WorkspaceInfo {
   canvases: CanvasFileSummary[]
 }
 
+export interface WorkspaceExternalChangeEvent {
+  folderPath: string
+  changedFiles: string[]
+  canvases: CanvasFileSummary[]
+}
+
 export interface CompileResult {
   markdown: string
   cardCount: number

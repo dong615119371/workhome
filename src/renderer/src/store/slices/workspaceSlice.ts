@@ -125,6 +125,55 @@ export function createWorkspaceSlice(
         editingBodyNodeId: null,
         saveState: 'saved'
       })
+      void window.workbench.setActiveCanvas(filePath, summary?.name ?? fallbackName)
+    },
+
+    handleExternalFsChange: async (event) => {
+      const state = get()
+      if (!state.workspaceFolder || !samePath(state.workspaceFolder, event.folderPath)) return
+
+      const prevPaths = new Set(state.canvases.map((c) => c.fullPath.replace(/\//g, '\\').toLowerCase()))
+      const addedCanvases = event.canvases.filter(
+        (c) => !prevPaths.has(c.fullPath.replace(/\//g, '\\').toLowerCase())
+      )
+
+      set({ canvases: event.canvases })
+
+      const activePath = state.activeCanvasPath
+      const activeChanged =
+        Boolean(activePath) && event.changedFiles.some((f) => samePath(f, activePath))
+
+      if (activePath && activeChanged) {
+        const stillExists = event.canvases.some((c) => samePath(c.fullPath, activePath))
+        if (!stillExists) {
+          await get().syncAfterFileSystemMutation(activePath)
+          return
+        }
+        // Only hot-reload when user has no unsaved local edits in flight;
+        // updating nodes/edges without changing activeCanvasPath preserves viewport zoom & pan.
+        if (get().saveState === 'saved') {
+          try {
+            const doc = await window.workbench.readCanvas(activePath)
+            const { nodes, edges, nextCid } = rawDocToFlow(doc)
+            const selectedIds = new Set(get().nodes.filter((n) => n.selected).map((n) => n.id))
+            set({
+              nodes: nodes.map((n) => (selectedIds.has(n.id) ? { ...n, selected: true } : n)),
+              edges,
+              nextCid
+            })
+            get().showToast('画布已同步外部更新')
+          } catch {
+            // Ignore transient read failure if external writer is mid-swap
+          }
+        }
+        return
+      }
+
+      if (addedCanvases.length === 1) {
+        get().showToast(`检测到新画布「${addedCanvases[0].name}」`)
+      } else if (addedCanvases.length > 1) {
+        get().showToast(`检测到 ${addedCanvases.length} 张新画布`)
+      }
     },
 
     createCanvas: async (name: string) => {
@@ -147,6 +196,7 @@ export function createWorkspaceSlice(
         editingBodyNodeId: null,
         saveState: 'saved'
       })
+      void window.workbench.setActiveCanvas(summary.fullPath, summary.name)
       get().showToast(`已新建画布「${summary.name}」`)
     },
 
@@ -161,6 +211,9 @@ export function createWorkspaceSlice(
           activeCanvasPath: s.activeCanvasPath === filePath ? updated.fullPath : s.activeCanvasPath,
           activeCanvasName: s.activeCanvasPath === filePath ? updated.name : s.activeCanvasName
         }))
+        if (samePath(get().activeCanvasPath, updated.fullPath)) {
+          void window.workbench.setActiveCanvas(updated.fullPath, updated.name)
+        }
       } catch (err) {
         get().showToast(err instanceof Error ? err.message : '重命名失败')
       }
@@ -185,6 +238,7 @@ export function createWorkspaceSlice(
           editingBodyNodeId: null,
           saveState: 'saved'
         })
+        void window.workbench.setActiveCanvas(summary.fullPath, summary.name)
         get().showToast(`已创建副本「${summary.name}」`)
       } catch (err) {
         get().showToast(err instanceof Error ? err.message : '复制画布失败')
