@@ -123,9 +123,7 @@ The repository is modularized for safe iteration by both humans and AI Agents. S
 
 ## License
 
-This project is licensed under the **Workhome Attribution & Non-Resale License** — see [`LICENSE`](./LICENSE) for full terms:
+This project is licensed under the **[Apache License 2.0](./LICENSE)** — see [`LICENSE`](./LICENSE) and [`NOTICE`](./NOTICE):
 
-- **Mandatory Attribution**: Derivative works, code reuse, or projects building upon Workhome's technical design or core workflows must clearly credit `dong615119371` and link to this repository.
-- **No Unmodified Commercial Redistribution**: You may not sell or commercially redistribute the unmodified Software as-is.
-- **Modified Commercial Use Allowed**: Commercial use and distribution are permitted for modified, extended, or wrapped derivative works as long as attribution is preserved.
-- **Free for Personal, Educational & Internal Use**.
+- Free to use, modify, distribute, and use commercially, with explicit patent grant and trademark boundaries;
+- **Attribution & Notice Required**: Any redistribution or derivative work must retain the copyright notice, [`LICENSE`](./LICENSE), and [`NOTICE`](./NOTICE) attribution, and state significant changes in modified files.

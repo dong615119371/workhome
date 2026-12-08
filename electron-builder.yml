@@ -33,6 +33,8 @@ extraFiles:
     to: 使用说明.txt
   - from: LICENSE
     to: LICENSE.txt
+  - from: NOTICE
+    to: NOTICE.txt
 win:
   icon: resources/icon.ico
   target:

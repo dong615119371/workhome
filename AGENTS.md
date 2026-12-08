@@ -60,7 +60,7 @@
   - `lib/ime.ts` — CJK IME composition guard
 - `tests/` — Vitest suites for `shared`, `canvasCodec`, `src/main/fs`, `canvasMutation`, `src/cli`, and `updater`
 - `build/portable/` & `electron-builder.yml` — Windows x64 portable `.zip` packaging config, root `workhome.cmd` / `WorkHomeHelper.cmd` wrappers, and portable quickstart (`使用说明.txt`)
-- `README.md`, `README.en.md`, `LICENSE`, `CHANGELOG.md` — bilingual project documentation, custom attribution/non-resale license, and release changelog
+- `README.md`, `README.en.md`, `LICENSE`, `NOTICE`, `CHANGELOG.md` — bilingual project documentation, Apache-2.0 license & attribution notice, and release changelog
 
 ## Change-to-File Index
 
