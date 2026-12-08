@@ -1,10 +1,11 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
 import fs from 'fs'
 import path from 'path'
-import type { CanvasDoc, PtySpawnOptions } from '@shared/types'
+import type { CanvasDoc, PtySpawnOptions, UpdateReleaseInfo } from '@shared/types'
 import { PtyManager } from './ptyManager'
 import { LocalPreviewServer } from './localPreviewServer'
 import { ensureCliBinDir } from './cliShim'
+import { UpdaterService } from './updaterService'
 import {
   WorkspaceWatcher,
   assertInsideWorkspace,
@@ -37,6 +38,7 @@ let mainWindow: BrowserWindow | null = null
 let ptyManager: PtyManager | null = null
 let previewServer: LocalPreviewServer | null = null
 let workspaceWatcher: WorkspaceWatcher | null = null
+let updaterService: UpdaterService | null = null
 let cliBinDir: string | null = null
 let activeWorkspaceFolder = ''
 
@@ -153,6 +155,7 @@ function createWindow(): void {
 
 function registerIpc(): void {
   previewServer = new LocalPreviewServer(() => requireActiveWorkspace())
+  updaterService = new UpdaterService()
   cliBinDir = ensureCliBinDir(app.getPath('userData'), app.getAppPath())
 
   workspaceWatcher = new WorkspaceWatcher((event) => {
@@ -360,6 +363,30 @@ function registerIpc(): void {
 
   ipcMain.handle('pty:kill', (_e, sessionId: string) => {
     ptyManager?.kill(sessionId)
+  })
+
+  ipcMain.handle('app:getMeta', () => {
+    return updaterService!.getAppMeta()
+  })
+
+  ipcMain.handle('updater:check', () => {
+    return updaterService!.checkForUpdates()
+  })
+
+  ipcMain.handle('updater:download', (_e, release: UpdateReleaseInfo) => {
+    return updaterService!.downloadUpdate(release, (event) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('updater:progress', event)
+      }
+    })
+  })
+
+  ipcMain.handle('updater:apply', (_e, filePath: string) => {
+    return updaterService!.applyDownloadedUpdate(filePath)
+  })
+
+  ipcMain.handle('updater:reveal', (_e, filePath: string) => {
+    updaterService!.revealDownloadedUpdate(filePath)
   })
 }
 

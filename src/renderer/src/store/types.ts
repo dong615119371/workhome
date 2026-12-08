@@ -1,12 +1,15 @@
 import type { StateCreator } from 'zustand'
 import type { Connection, Edge, EdgeChange, Node, NodeChange } from '@xyflow/react'
 import type {
+  AppMetaInfo,
   CanvasDoc,
   CanvasFileSummary,
   CardColorPreset,
   EdgeColorPreset,
   EdgeStrokePattern,
   ThemeMode,
+  UpdateCheckResult,
+  UpdateDownloadProgressEvent,
   WorkbenchSettings,
   WorkspaceExternalChangeEvent
 } from '@shared/types'
@@ -156,6 +159,8 @@ export interface DockSlice {
   closeFileTabsUnderPath: (targetPath: string) => void
 }
 
+export type SettingsTabId = 'canvas' | 'files' | 'terminal' | 'compile' | 'about'
+
 export interface UiSettingsSlice {
   theme: ThemeMode
   settings: WorkbenchSettings
@@ -165,7 +170,12 @@ export interface UiSettingsSlice {
   compileSheetOpen: boolean
   commandPaletteOpen: boolean
   settingsOpen: boolean
+  settingsTab: SettingsTabId
   lastToast: string | null
+  appMeta: AppMetaInfo | null
+  updateCheck: UpdateCheckResult | null
+  updateChecking: boolean
+  updateDownload: UpdateDownloadProgressEvent | null
 
   toggleTheme: () => void
   setTheme: (theme: ThemeMode) => void
@@ -177,8 +187,14 @@ export interface UiSettingsSlice {
   toggleRightDockMaximized: () => void
   setCompileSheetOpen: (open: boolean) => void
   setCommandPaletteOpen: (open: boolean) => void
-  setSettingsOpen: (open: boolean) => void
+  setSettingsOpen: (open: boolean, tab?: SettingsTabId) => void
+  setSettingsTab: (tab: SettingsTabId) => void
   showToast: (msg: string) => void
+  loadAppMeta: () => Promise<void>
+  checkForUpdates: () => Promise<void>
+  downloadAvailableUpdate: () => Promise<void>
+  applyDownloadedUpdate: () => Promise<void>
+  setUpdateDownloadProgress: (event: UpdateDownloadProgressEvent | null) => void
 }
 
 export type WorkbenchState = WorkspaceSlice & CanvasSlice & DockSlice & UiSettingsSlice

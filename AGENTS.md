@@ -18,6 +18,7 @@
   - `alignmentGuides.ts` — smart guide snapping with hysteresis detachment protection & snap-on-drop grid helpers
   - `canvasLayout.ts` — pure layered DAG/grid auto-layout, card size estimation, bounds, port inference, and visible-strip FitView math
   - `canvasMutation.ts` — strict non-destructive append-only canvas mutation engine & visual preset validators
+  - `updater.ts` — pure semver comparison, GitHub repo slug parsing, and release asset selection
 - `src/cli/` — standalone AI Agent CLI (`workhome`, bundled to `out/main/cli.js`):
   - `index.ts` — Node CLI entrypoint (piped stdin + exit code wiring)
   - `commands.ts` — pure testable `runCli()` dispatcher (guide/read/compile/create/duplicate/propose/card/edge + destructive verb guard)
@@ -37,6 +38,7 @@
     - `index.ts` — barrel re-export
   - `ptyManager.ts` — `node-pty` ConPTY sessions & Windows process-tree cleanup
   - `localPreviewServer.ts` — `127.0.0.1` workspace static preview HTTP server
+  - `updaterService.ts` — GitHub Releases check, streaming download, and packaged Windows portable `.zip` self-update helper
 - `src/preload/index.ts` — `contextBridge` API exposed at `window.workbench`
 - `src/renderer/src/`:
   - `App.tsx` — dual-layer shell (Layer 0 full-bleed canvas + Layer 1 floating sidebar/dock with 100% maximize & left/right swap), global shortcuts, quick-feed orchestration
@@ -55,7 +57,7 @@
     - `WorkspaceSidebar.tsx`, `TerminalPane.tsx`, `SettingsDialog.tsx`, `CommandPalette.tsx`
     - `right-dock/` — `RightDock.tsx`, `FileExplorerPane.tsx`, `FileViewerPane.tsx`, `BrowserPane.tsx`, `CompilePreviewPane.tsx`, `GitReviewPane.tsx`, `NewTabLauncher.tsx`
   - `lib/ime.ts` — CJK IME composition guard
-- `tests/` — Vitest suites for `shared`, `canvasCodec`, `src/main/fs`, `canvasMutation`, and `src/cli`
+- `tests/` — Vitest suites for `shared`, `canvasCodec`, `src/main/fs`, `canvasMutation`, `src/cli`, and `updater`
 
 ## Change-to-File Index
 
@@ -71,6 +73,7 @@
 | Workspace files, search, Git diff, IPC channels | `src/main/fs/*`, `src/main/index.ts`, `src/preload/index.ts` |
 | Right dock tabs, built-in browser, file viewer, terminal | `src/renderer/src/store/slices/dockSlice.ts`, `src/renderer/src/components/right-dock/*`, `TerminalPane.tsx`, `src/main/ptyManager.ts` |
 | Layout, CSS tokens, themes, persisted settings | `src/renderer/src/App.tsx`, `src/renderer/src/index.css`, `src/renderer/src/store/slices/uiSettingsSlice.ts`, `SettingsDialog.tsx` |
+| App version display & GitHub Releases in-app updater | `package.json`, `src/shared/updater.ts`, `src/main/updaterService.ts`, `src/main/index.ts`, `src/preload/index.ts`, `SettingsDialog.tsx`, `WorkspaceSidebar.tsx` |
 
 ## Invariants
 

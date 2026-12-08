@@ -162,6 +162,54 @@ export interface PtyExitEvent {
   signal?: number
 }
 
+export interface AppMetaInfo {
+  name: string
+  version: string
+  repoSlug: string
+  isPackaged: boolean
+  platform: string
+  arch: string
+}
+
+export interface UpdateReleaseInfo {
+  version: string
+  tagName: string
+  title: string
+  notes: string
+  publishedAt: string
+  releaseUrl: string
+  assetName: string | null
+  assetUrl: string | null
+  assetSize: number
+}
+
+export type UpdateCheckStatus = 'up-to-date' | 'available' | 'no-release' | 'error'
+
+export interface UpdateCheckResult {
+  status: UpdateCheckStatus
+  currentVersion: string
+  repoSlug: string
+  checkedAt: number
+  release?: UpdateReleaseInfo
+  message?: string
+}
+
+export interface UpdateDownloadProgressEvent {
+  status: 'downloading' | 'downloaded' | 'error'
+  version: string
+  receivedBytes: number
+  totalBytes: number
+  percent: number
+  filePath?: string
+  message?: string
+}
+
+export interface UpdateApplyResult {
+  ok: boolean
+  mode: 'restarting' | 'revealed'
+  message: string
+}
+
 export type ThemeMode = 'paper' | 'graphite'
 
 export type CompileMode = 'concise' | 'verbose'

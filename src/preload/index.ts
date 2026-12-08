@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
+  AppMetaInfo,
   CanvasDoc,
   CanvasFileSummary,
   CompiledSnapshotItem,
@@ -8,6 +9,10 @@ import type {
   PtyDataEvent,
   PtyExitEvent,
   PtySpawnOptions,
+  UpdateApplyResult,
+  UpdateCheckResult,
+  UpdateDownloadProgressEvent,
+  UpdateReleaseInfo,
   WorkspaceExternalChangeEvent,
   WorkspaceFileContent,
   WorkspaceFileEntry,
@@ -78,6 +83,13 @@ export interface WorkbenchApi {
   onPtyExit: (cb: (event: PtyExitEvent) => void) => () => void
   onBrowserOpenTab: (cb: (url: string) => void) => () => void
   onWorkspaceExternalChange: (cb: (event: WorkspaceExternalChangeEvent) => void) => () => void
+
+  getAppMeta: () => Promise<AppMetaInfo>
+  checkForUpdates: () => Promise<UpdateCheckResult>
+  downloadUpdate: (release: UpdateReleaseInfo) => Promise<UpdateDownloadProgressEvent>
+  applyDownloadedUpdate: (filePath: string) => Promise<UpdateApplyResult>
+  revealDownloadedUpdate: (filePath: string) => Promise<void>
+  onUpdateDownloadProgress: (cb: (event: UpdateDownloadProgressEvent) => void) => () => void
 }
 
 const api: WorkbenchApi = {
@@ -145,6 +157,20 @@ const api: WorkbenchApi = {
     ): void => cb(payload)
     ipcRenderer.on('workspace:externalChange', listener)
     return () => ipcRenderer.removeListener('workspace:externalChange', listener)
+  },
+
+  getAppMeta: () => ipcRenderer.invoke('app:getMeta'),
+  checkForUpdates: () => ipcRenderer.invoke('updater:check'),
+  downloadUpdate: (release) => ipcRenderer.invoke('updater:download', release),
+  applyDownloadedUpdate: (filePath) => ipcRenderer.invoke('updater:apply', filePath),
+  revealDownloadedUpdate: (filePath) => ipcRenderer.invoke('updater:reveal', filePath),
+  onUpdateDownloadProgress: (cb) => {
+    const listener = (
+      _e: Electron.IpcRendererEvent,
+      payload: UpdateDownloadProgressEvent
+    ): void => cb(payload)
+    ipcRenderer.on('updater:progress', listener)
+    return () => ipcRenderer.removeListener('updater:progress', listener)
   }
 }
 

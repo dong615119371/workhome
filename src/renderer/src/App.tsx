@@ -41,6 +41,8 @@ export function App(): React.JSX.Element {
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen)
   const initWorkspace = useWorkbenchStore((s) => s.initWorkspace)
   const handleExternalFsChange = useWorkbenchStore((s) => s.handleExternalFsChange)
+  const loadAppMeta = useWorkbenchStore((s) => s.loadAppMeta)
+  const setUpdateDownloadProgress = useWorkbenchStore((s) => s.setUpdateDownloadProgress)
   const workspaceFolder = useWorkbenchStore((s) => s.workspaceFolder)
   const activeCanvasName = useWorkbenchStore((s) => s.activeCanvasName)
   const settings = useWorkbenchStore((s) => s.settings)
@@ -69,13 +71,20 @@ export function App(): React.JSX.Element {
 
   React.useEffect(() => {
     void initWorkspace()
-  }, [initWorkspace])
+    void loadAppMeta()
+  }, [initWorkspace, loadAppMeta])
 
   React.useEffect(() => {
     return window.workbench.onWorkspaceExternalChange((event) => {
       void handleExternalFsChange(event)
     })
   }, [handleExternalFsChange])
+
+  React.useEffect(() => {
+    return window.workbench.onUpdateDownloadProgress((event) => {
+      setUpdateDownloadProgress(event)
+    })
+  }, [setUpdateDownloadProgress])
 
   React.useEffect(() => {
     const onResize = (): void => {

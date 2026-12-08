@@ -68,7 +68,12 @@ export const createUiSettingsSlice: WorkbenchSliceCreator<UiSettingsSlice> = (se
   compileSheetOpen: false,
   commandPaletteOpen: false,
   settingsOpen: false,
+  settingsTab: 'canvas',
   lastToast: null,
+  appMeta: null,
+  updateCheck: null,
+  updateChecking: false,
+  updateDownload: null,
 
   toggleTheme: () => {
     const next: ThemeMode = get().theme === 'paper' ? 'graphite' : 'paper'
@@ -148,12 +153,99 @@ export const createUiSettingsSlice: WorkbenchSliceCreator<UiSettingsSlice> = (se
   },
 
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
-  setSettingsOpen: (open) => set({ settingsOpen: open }),
+  setSettingsOpen: (open, tab) =>
+    set((s) => ({
+      settingsOpen: open,
+      settingsTab: tab ?? s.settingsTab
+    })),
+  setSettingsTab: (tab) => set({ settingsTab: tab }),
 
   showToast: (msg) => {
     set({ lastToast: msg })
     setTimeout(() => {
       if (get().lastToast === msg) set({ lastToast: null })
     }, 2400)
-  }
+  },
+
+  loadAppMeta: async () => {
+    try {
+      const meta = await window.workbench.getAppMeta()
+      set({ appMeta: meta })
+    } catch {
+      // ignore in non-Electron environments
+    }
+  },
+
+  checkForUpdates: async () => {
+    if (get().updateChecking) return
+    set({ updateChecking: true })
+    try {
+      const result = await window.workbench.checkForUpdates()
+      set({ updateCheck: result, updateChecking: false })
+      if (result.status === 'available' && result.release) {
+        get().showToast(`发现新版本 v${result.release.version}`)
+      }
+    } catch (err) {
+      const meta = get().appMeta
+      set({
+        updateChecking: false,
+        updateCheck: {
+          status: 'error',
+          currentVersion: meta?.version ?? '0.0.0',
+          repoSlug: meta?.repoSlug ?? '',
+          checkedAt: Date.now(),
+          message: err instanceof Error ? err.message : '检查更新失败'
+        }
+      })
+    }
+  },
+
+  downloadAvailableUpdate: async () => {
+    const release = get().updateCheck?.release
+    if (!release) return
+    set({
+      updateDownload: {
+        status: 'downloading',
+        version: release.version,
+        receivedBytes: 0,
+        totalBytes: release.assetSize,
+        percent: 0
+      }
+    })
+    try {
+      const done = await window.workbench.downloadUpdate(release)
+      set({ updateDownload: done })
+      if (done.status === 'downloaded') {
+        get().showToast(`v${release.version} 更新包已下载就绪`)
+      } else if (done.message) {
+        get().showToast(done.message)
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '下载更新失败'
+      set({
+        updateDownload: {
+          status: 'error',
+          version: release.version,
+          receivedBytes: 0,
+          totalBytes: release.assetSize,
+          percent: 0,
+          message
+        }
+      })
+      get().showToast(message)
+    }
+  },
+
+  applyDownloadedUpdate: async () => {
+    const filePath = get().updateDownload?.filePath
+    if (!filePath) return
+    try {
+      const res = await window.workbench.applyDownloadedUpdate(filePath)
+      get().showToast(res.message)
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : '执行更新失败')
+    }
+  },
+
+  setUpdateDownloadProgress: (event) => set({ updateDownload: event })
 })

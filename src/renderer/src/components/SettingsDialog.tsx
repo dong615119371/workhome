@@ -1,6 +1,18 @@
 import * as React from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { FileCode2, FolderOpen, LayoutGrid, RotateCcw, Terminal, X } from 'lucide-react'
+import {
+  Download,
+  ExternalLink,
+  FileCode2,
+  FolderOpen,
+  Info,
+  LayoutGrid,
+  RefreshCw,
+  RotateCcw,
+  Terminal,
+  X
+} from 'lucide-react'
+import { formatBytes } from '@shared/updater'
 import {
   DEFAULT_INJECTION_TEMPLATES,
   TERMINAL_FONT_PRESETS,
@@ -12,27 +24,34 @@ import {
   type ThemeMode
 } from '@shared/types'
 import { useWorkbenchStore } from '@/store/workbenchStore'
+import type { SettingsTabId } from '@/store/types'
 import { Button } from './ui/primitives'
 import { cn } from '@/lib/utils'
-
-type SettingsTab = 'canvas' | 'files' | 'terminal' | 'compile'
 
 export function SettingsDialog(): React.JSX.Element {
   const open = useWorkbenchStore((s) => s.settingsOpen)
   const setOpen = useWorkbenchStore((s) => s.setSettingsOpen)
+  const tab = useWorkbenchStore((s) => s.settingsTab)
+  const setTab = useWorkbenchStore((s) => s.setSettingsTab)
   const theme = useWorkbenchStore((s) => s.theme)
   const setTheme = useWorkbenchStore((s) => s.setTheme)
   const settings = useWorkbenchStore((s) => s.settings)
   const updateSettings = useWorkbenchStore((s) => s.updateSettings)
   const resetSettings = useWorkbenchStore((s) => s.resetSettings)
+  const appMeta = useWorkbenchStore((s) => s.appMeta)
+  const updateCheck = useWorkbenchStore((s) => s.updateCheck)
+  const updateChecking = useWorkbenchStore((s) => s.updateChecking)
+  const updateDownload = useWorkbenchStore((s) => s.updateDownload)
+  const checkForUpdates = useWorkbenchStore((s) => s.checkForUpdates)
+  const downloadAvailableUpdate = useWorkbenchStore((s) => s.downloadAvailableUpdate)
+  const applyDownloadedUpdate = useWorkbenchStore((s) => s.applyDownloadedUpdate)
 
-  const [tab, setTab] = React.useState<SettingsTab>('canvas')
-
-  const tabs: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
+  const tabs: { id: SettingsTabId; label: string; icon: React.ReactNode }[] = [
     { id: 'canvas', label: '外观与画布', icon: <LayoutGrid className="h-3.5 w-3.5" /> },
     { id: 'files', label: '文件与预览', icon: <FolderOpen className="h-3.5 w-3.5" /> },
     { id: 'terminal', label: '终端渲染', icon: <Terminal className="h-3.5 w-3.5" /> },
-    { id: 'compile', label: '编译与投喂', icon: <FileCode2 className="h-3.5 w-3.5" /> }
+    { id: 'compile', label: '编译与投喂', icon: <FileCode2 className="h-3.5 w-3.5" /> },
+    { id: 'about', label: '关于与更新', icon: <Info className="h-3.5 w-3.5" /> }
   ]
 
   return (
@@ -44,6 +63,11 @@ export function SettingsDialog(): React.JSX.Element {
           <nav className="flex w-[168px] shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5">
             <Dialog.Title className="px-2 py-1.5 text-xs font-semibold text-[var(--text-primary)]">
               Workhome 设置
+              {appMeta && (
+                <span className="ml-1.5 font-mono text-[10px] font-normal text-[var(--text-muted)]">
+                  v{appMeta.version}
+                </span>
+              )}
             </Dialog.Title>
             <Dialog.Description className="sr-only">
               调整画布交互、终端字体渲染与 Markdown 编译投喂规则
@@ -420,6 +444,173 @@ export function SettingsDialog(): React.JSX.Element {
                       onChange={(v) => updateSettings({ autoSubmitOnFeed: v })}
                     />
                   </SettingRow>
+                </>
+              )}
+
+              {tab === 'about' && (
+                <>
+                  <SettingRow
+                    label={`Workhome v${appMeta?.version ?? '0.3.0'}`}
+                    desc={`更新源：github.com/${appMeta?.repoSlug ?? 'dong615119371/workhome'} · ${
+                      appMeta?.isPackaged ? '便携运行模式' : '开发运行模式'
+                    }`}
+                  >
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      disabled={updateChecking}
+                      onClick={() => void checkForUpdates()}
+                    >
+                      <RefreshCw className={cn('h-3 w-3', updateChecking && 'animate-spin')} />
+                      <span>{updateChecking ? '检查中...' : '检查更新'}</span>
+                    </Button>
+                  </SettingRow>
+
+                  {updateCheck && (
+                    <div className="space-y-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="font-medium text-[var(--text-primary)]">
+                          {updateCheck.status === 'available' && updateCheck.release
+                            ? `发现新版本 v${updateCheck.release.version}`
+                            : updateCheck.status === 'up-to-date'
+                              ? `✓ 已是最新版本 (v${updateCheck.currentVersion})`
+                              : updateCheck.status === 'no-release'
+                                ? '暂未检测到正式 Release'
+                                : '检查更新失败'}
+                        </div>
+                        {updateCheck.release?.publishedAt && (
+                          <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
+                            {updateCheck.release.publishedAt.slice(0, 10)}
+                          </span>
+                        )}
+                      </div>
+
+                      {updateCheck.message && updateCheck.status !== 'available' && (
+                        <p className="text-[11px] leading-5 text-[var(--text-secondary)]">
+                          {updateCheck.message}
+                        </p>
+                      )}
+
+                      {updateCheck.status === 'no-release' && (
+                        <div>
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() =>
+                              void window.workbench.openExternalUrl(
+                                `https://github.com/${updateCheck.repoSlug}/releases`
+                              )
+                            }
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            <span>打开 GitHub Releases</span>
+                          </Button>
+                        </div>
+                      )}
+
+                      {updateCheck.status === 'available' && updateCheck.release && (
+                        <>
+                          {updateCheck.release.notes && (
+                            <pre className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded border border-[var(--border-subtle)] bg-[var(--bg-card)] p-2.5 font-sans text-[11px] leading-5 text-[var(--text-secondary)] select-text">
+                              {updateCheck.release.notes}
+                            </pre>
+                          )}
+
+                          {updateDownload?.status === 'downloading' && (
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between font-mono text-[10.5px] text-[var(--text-muted)]">
+                                <span>正在下载 {updateCheck.release.assetName ?? '更新包'}</span>
+                                <span>
+                                  {updateDownload.percent}% · {formatBytes(updateDownload.receivedBytes)}
+                                  {updateDownload.totalBytes > 0
+                                    ? ` / ${formatBytes(updateDownload.totalBytes)}`
+                                    : ''}
+                                </span>
+                              </div>
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-muted)]">
+                                <div
+                                  className="h-full bg-[var(--accent)] transition-[width] duration-150"
+                                  style={{ width: `${Math.max(4, updateDownload.percent)}%` }}
+                                />
+                              </div>
+                            </div>
+                          )}
+
+                          {updateDownload?.status === 'error' && updateDownload.message && (
+                            <p className="text-[11px] text-[var(--edge-constrain)]">
+                              {updateDownload.message}
+                            </p>
+                          )}
+
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            {updateDownload?.status === 'downloaded' && updateDownload.filePath ? (
+                              <>
+                                <Button
+                                  variant="primary"
+                                  size="xs"
+                                  onClick={() => void applyDownloadedUpdate()}
+                                >
+                                  <Download className="h-3 w-3" />
+                                  <span>
+                                    {appMeta?.isPackaged && appMeta.platform === 'win32'
+                                      ? '重启并自动替换更新'
+                                      : '在资源管理器打开更新包'}
+                                  </span>
+                                </Button>
+                                {appMeta?.isPackaged && (
+                                  <Button
+                                    variant="ghost"
+                                    size="xs"
+                                    onClick={() =>
+                                      void window.workbench.revealDownloadedUpdate(
+                                        updateDownload.filePath!
+                                      )
+                                    }
+                                  >
+                                    <span>定位文件</span>
+                                  </Button>
+                                )}
+                              </>
+                            ) : (
+                              updateCheck.release.assetUrl && (
+                                <Button
+                                  variant="primary"
+                                  size="xs"
+                                  disabled={updateDownload?.status === 'downloading'}
+                                  onClick={() => void downloadAvailableUpdate()}
+                                >
+                                  <Download className="h-3 w-3" />
+                                  <span>
+                                    下载更新
+                                    {updateCheck.release.assetSize > 0
+                                      ? ` (${formatBytes(updateCheck.release.assetSize)})`
+                                      : ''}
+                                  </span>
+                                </Button>
+                              )
+                            )}
+
+                            <Button
+                              variant="outline"
+                              size="xs"
+                              onClick={() =>
+                                void window.workbench.openExternalUrl(
+                                  updateCheck.release!.releaseUrl
+                                )
+                              }
+                            >
+                              <ExternalLink className="h-3 w-3" />
+                              <span>前往 Release 页面</span>
+                            </Button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="border-t border-[var(--border-subtle)] pt-3 text-[11px] leading-5 text-[var(--text-muted)]">
+                    <p>绿色便携版支持应用内下载 .zip 后自动解压替换并重启，不修改你的画布工作区文件。</p>
+                  </div>
                 </>
               )}
             </div>

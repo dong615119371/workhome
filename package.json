@@ -3,6 +3,10 @@
   "version": "0.3.0",
   "private": true,
   "description": "Workhome — 无限画布与多标签内置终端工作台",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dong615119371/workhome.git"
+  },
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",

@@ -31,6 +31,8 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
   const activeCanvasPath = useWorkbenchStore((s) => s.activeCanvasPath)
   const theme = useWorkbenchStore((s) => s.theme)
   const saveState = useWorkbenchStore((s) => s.saveState)
+  const appMeta = useWorkbenchStore((s) => s.appMeta)
+  const hasAvailableUpdate = useWorkbenchStore((s) => s.updateCheck?.status === 'available')
 
   const selectWorkspaceFolder = useWorkbenchStore((s) => s.selectWorkspaceFolder)
   const refreshCanvases = useWorkbenchStore((s) => s.refreshCanvases)
@@ -318,15 +320,38 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
         </ul>
       </div>
 
-      {/* Quiet footer: save indicator, Ctrl+K, theme toggle */}
-      <div className="flex h-9 shrink-0 items-center justify-between border-t border-[var(--border-subtle)] px-2.5 text-[11px] text-[var(--text-muted)]">
-        <button
-          type="button"
-          onClick={() => setCommandPaletteOpen(true)}
-          className="shrink-0 cursor-pointer whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10.5px] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-        >
-          Ctrl+K
-        </button>
+      {/* Quiet footer: Ctrl+K, version badge, save indicator, theme & settings */}
+      <div className="flex h-9 shrink-0 items-center justify-between gap-1 border-t border-[var(--border-subtle)] px-2 text-[11px] text-[var(--text-muted)]">
+        <div className="flex min-w-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => setCommandPaletteOpen(true)}
+            className="shrink-0 cursor-pointer whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10.5px] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            Ctrl+K
+          </button>
+          {appMeta && (
+            <Tooltip
+              content={
+                hasAvailableUpdate
+                  ? `Workhome v${appMeta.version}（有可用更新，点击查看）`
+                  : `Workhome v${appMeta.version}（点击检查更新）`
+              }
+              side="top"
+            >
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true, 'about')}
+                className="relative flex min-w-0 cursor-pointer items-center gap-1 truncate rounded px-1 py-0.5 font-mono text-[10px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <span className="truncate">v{appMeta.version}</span>
+                {hasAvailableUpdate && (
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" />
+                )}
+              </button>
+            </Tooltip>
+          )}
+        </div>
 
         <div className="flex shrink-0 items-center gap-0.5">
           <span className="mr-1 whitespace-nowrap text-[10.5px]">
