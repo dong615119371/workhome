@@ -121,6 +121,19 @@ workhome edge add --from A1 --to C1 --label "批注"
 
 ---
 
+## 致谢与开源组件
+
+Workhome 的实现离不开以下优秀的开源项目（均按其各自开源协议使用）：
+
+- **桌面与前端底座**：[Electron](https://www.electronjs.org/)、[React](https://react.dev/)、[Zustand](https://zustand-demo.pmnd.rs/)、[electron-vite](https://electron-vite.org/)、[Tailwind CSS](https://tailwindcss.com/)
+- **画布与格式**：[React Flow](https://reactflow.dev/)（`@xyflow/react`）、[JSON Canvas](https://jsoncanvas.org/)
+- **内置终端**：[xterm.js](https://xtermjs.org/)、[node-pty](https://github.com/microsoft/node-pty)
+- **UI 与图标**：[Radix UI](https://www.radix-ui.com/)、[Lucide](https://lucide.dev/)
+- **命令面板**：[cmdk](https://cmdk.paco.me/)
+- **样式与渲染工具**：[class-variance-authority](https://cva.style/)、[clsx](https://github.com/lukeed/clsx)、[tailwind-merge](https://github.com/dcastil/tailwind-merge)、[react-markdown](https://github.com/remarkjs/react-markdown)
+
+---
+
 ## 许可协议
 
 本项目采用 **[Apache License 2.0](./LICENSE)** 开源协议，详见 [`LICENSE`](./LICENSE) 与 [`NOTICE`](./NOTICE)：

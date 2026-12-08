@@ -121,6 +121,19 @@ The repository is modularized for safe iteration by both humans and AI Agents. S
 
 ---
 
+## Acknowledgments & Open-Source Projects
+
+Workhome is built on top of the following open-source projects (used under their respective licenses):
+
+- **Desktop & Frontend Core**: [Electron](https://www.electronjs.org/), [React](https://react.dev/), [Zustand](https://zustand-demo.pmnd.rs/), [electron-vite](https://electron-vite.org/), [Tailwind CSS](https://tailwindcss.com/)
+- **Canvas & Format**: [React Flow](https://reactflow.dev/) (`@xyflow/react`), [JSON Canvas](https://jsoncanvas.org/)
+- **Integrated Terminal**: [xterm.js](https://xtermjs.org/), [node-pty](https://github.com/microsoft/node-pty)
+- **UI & Icons**: [Radix UI](https://www.radix-ui.com/), [Lucide](https://lucide.dev/)
+- **Command Palette**: [cmdk](https://cmdk.paco.me/)
+- **Styling & Markdown Utilities**: [class-variance-authority](https://cva.style/), [clsx](https://github.com/lukeed/clsx), [tailwind-merge](https://github.com/dcastil/tailwind-merge), [react-markdown](https://github.com/remarkjs/react-markdown)
+
+---
+
 ## License
 
 This project is licensed under the **[Apache License 2.0](./LICENSE)** — see [`LICENSE`](./LICENSE) and [`NOTICE`](./NOTICE):
