@@ -8,6 +8,8 @@ const zoomPercentSelector = (s: { transform: [number, number, number] }): number
   Math.round(s.transform[2] * 100)
 
 interface CanvasFloatingToolbarProps {
+  insetLeft?: number
+  insetRight?: number
   onAddCardAtCenter: () => void
   onZoomOut: () => void
   onZoomTo100: () => void
@@ -16,6 +18,8 @@ interface CanvasFloatingToolbarProps {
 }
 
 export function CanvasFloatingToolbar({
+  insetLeft = 0,
+  insetRight = 0,
   onAddCardAtCenter,
   onZoomOut,
   onZoomTo100,
@@ -28,8 +32,13 @@ export function CanvasFloatingToolbar({
   const redo = useWorkbenchStore((s) => s.redo)
   const zoomPercent = useStore(zoomPercentSelector)
 
+  const centerOffsetPx = Math.round((insetLeft - insetRight) / 2)
+
   return (
-    <div className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex h-9 -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)]/95 px-2 shadow-sm">
+    <div
+      style={{ left: `calc(50% + ${centerOffsetPx}px)` }}
+      className="pointer-events-auto absolute bottom-3 z-15 flex h-9 -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)]/95 px-2 shadow-sm transition-[left] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+    >
       <Tooltip content="在视口中心新建卡片（也可双击空白）" side="top">
         <button
           type="button"

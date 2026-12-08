@@ -10,11 +10,13 @@ import { RightDock, type RightDockHandle } from '@/components/right-dock/RightDo
 import { CommandPalette } from '@/components/CommandPalette'
 import { SettingsDialog } from '@/components/SettingsDialog'
 import { Button, Tooltip, TooltipProvider } from '@/components/ui/primitives'
+import { cn } from '@/lib/utils'
 
 const SIDEBAR_WIDTH_KEY = 'wb-sidebar-width-px'
 const RIGHT_DOCK_WIDTH_KEY = 'wb-terminal-width-px'
 const DEFAULT_SIDEBAR_WIDTH = 220
-const DEFAULT_RIGHT_DOCK_WIDTH = 440
+const DEFAULT_RIGHT_DOCK_WIDTH = 460
+const FULLSCREEN_SNAP_MARGIN = 56
 
 function readStoredPx(key: string, fallback: number, min: number, max: number): number {
   try {
@@ -30,8 +32,11 @@ export function App(): React.JSX.Element {
   const theme = useWorkbenchStore((s) => s.theme)
   const sidebarOpen = useWorkbenchStore((s) => s.sidebarOpen)
   const rightDockOpen = useWorkbenchStore((s) => s.rightDockOpen)
+  const rightDockMaximized = useWorkbenchStore((s) => s.rightDockMaximized)
   const setSidebarOpen = useWorkbenchStore((s) => s.setSidebarOpen)
   const setRightDockOpen = useWorkbenchStore((s) => s.setRightDockOpen)
+  const setRightDockMaximized = useWorkbenchStore((s) => s.setRightDockMaximized)
+  const toggleRightDockMaximized = useWorkbenchStore((s) => s.toggleRightDockMaximized)
   const setCommandPaletteOpen = useWorkbenchStore((s) => s.setCommandPaletteOpen)
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen)
   const initWorkspace = useWorkbenchStore((s) => s.initWorkspace)
@@ -48,12 +53,13 @@ export function App(): React.JSX.Element {
   const lastToast = useWorkbenchStore((s) => s.lastToast)
 
   const rightDockRef = React.useRef<RightDockHandle>(null)
+  const dockOnRight = settings.dockSide !== 'left'
 
   const [sidebarWidth, setSidebarWidth] = React.useState<number>(() =>
     readStoredPx(SIDEBAR_WIDTH_KEY, DEFAULT_SIDEBAR_WIDTH, 168, 340)
   )
   const [rightDockWidth, setRightDockWidth] = React.useState<number>(() =>
-    readStoredPx(RIGHT_DOCK_WIDTH_KEY, DEFAULT_RIGHT_DOCK_WIDTH, 280, 960)
+    readStoredPx(RIGHT_DOCK_WIDTH_KEY, DEFAULT_RIGHT_DOCK_WIDTH, 280, 2400)
   )
   const [draggingHandle, setDraggingHandle] = React.useState<'sidebar' | 'rightDock' | null>(null)
 
@@ -73,7 +79,7 @@ export function App(): React.JSX.Element {
 
   React.useEffect(() => {
     const onResize = (): void => {
-      const maxRight = Math.max(280, Math.floor(window.innerWidth * 0.65))
+      const maxRight = Math.max(280, window.innerWidth)
       setRightDockWidth((prev) => (prev > maxRight ? maxRight : prev))
     }
     window.addEventListener('resize', onResize)
@@ -86,13 +92,14 @@ export function App(): React.JSX.Element {
       setDraggingHandle(which)
       const startX = startEvent.clientX
       const initialSidebar = sidebarWidth
-      const initialRight = rightDockWidth
+      const initialRight = rightDockMaximized ? window.innerWidth : rightDockWidth
 
       const onMove = (e: PointerEvent): void => {
         const dx = e.clientX - startX
         if (which === 'sidebar') {
-          const maxSide = Math.min(340, Math.floor(window.innerWidth * 0.32))
-          const next = Math.max(168, Math.min(maxSide, initialSidebar + dx))
+          const maxSide = Math.min(340, Math.floor(window.innerWidth * 0.36))
+          const delta = dockOnRight ? dx : -dx
+          const next = Math.max(168, Math.min(maxSide, initialSidebar + delta))
           setSidebarWidth(next)
           try {
             localStorage.setItem(SIDEBAR_WIDTH_KEY, String(Math.round(next)))
@@ -100,8 +107,16 @@ export function App(): React.JSX.Element {
             // ignore
           }
         } else {
-          const maxRight = Math.max(280, Math.floor(window.innerWidth - 320))
-          const next = Math.max(280, Math.min(maxRight, initialRight - dx))
+          const delta = dockOnRight ? -dx : dx
+          const rawNext = initialRight + delta
+          if (rawNext >= window.innerWidth - FULLSCREEN_SNAP_MARGIN) {
+            setRightDockMaximized(true)
+            return
+          }
+          if (useWorkbenchStore.getState().rightDockMaximized) {
+            setRightDockMaximized(false)
+          }
+          const next = Math.max(280, Math.min(window.innerWidth, rawNext))
           setRightDockWidth(next)
           try {
             localStorage.setItem(RIGHT_DOCK_WIDTH_KEY, String(Math.round(next)))
@@ -120,7 +135,7 @@ export function App(): React.JSX.Element {
       window.addEventListener('pointermove', onMove)
       window.addEventListener('pointerup', onUp)
     },
-    [rightDockWidth, sidebarWidth]
+    [dockOnRight, rightDockMaximized, rightDockWidth, setRightDockMaximized, sidebarWidth]
   )
 
   const handleQuickFeed = React.useCallback(async () => {
@@ -167,7 +182,7 @@ export function App(): React.JSX.Element {
     [setRightDockOpen, showToast]
   )
 
-  // Global keyboard shortcuts: Ctrl+K, Ctrl+B (left), Ctrl+J (right), Ctrl+,, Ctrl+Enter, Ctrl+S, Ctrl+Z/Y
+  // Global shortcuts: Ctrl+K, Ctrl+B (sidebar), Ctrl+J (dock), Ctrl+Shift+J (dock fullscreen), Ctrl+,, Ctrl+Enter, Ctrl+S, Ctrl+Z/Y
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
       const mod = e.ctrlKey || e.metaKey
@@ -188,6 +203,9 @@ export function App(): React.JSX.Element {
       } else if (key === 'b') {
         e.preventDefault()
         setSidebarOpen(!useWorkbenchStore.getState().sidebarOpen)
+      } else if (key === 'j' && e.shiftKey) {
+        e.preventDefault()
+        toggleRightDockMaximized()
       } else if (key === 'j') {
         e.preventDefault()
         setRightDockOpen(!useWorkbenchStore.getState().rightDockOpen)
@@ -217,123 +235,165 @@ export function App(): React.JSX.Element {
     setSettingsOpen,
     setSidebarOpen,
     showToast,
+    toggleRightDockMaximized,
     undo
   ])
 
-  void settings
+  const effectiveDockPx = rightDockOpen && !rightDockMaximized ? rightDockWidth : 0
+  const effectiveSidebarPx = sidebarOpen && !(rightDockOpen && rightDockMaximized) ? sidebarWidth : 0
+  const canvasInsetLeft = dockOnRight ? effectiveSidebarPx : effectiveDockPx
+  const canvasInsetRight = dockOnRight ? effectiveDockPx : effectiveSidebarPx
+
+  const sidebarHiddenTransform = dockOnRight ? '-translate-x-full' : 'translate-x-full'
+  const dockHiddenTransform = dockOnRight ? 'translate-x-full' : '-translate-x-full'
 
   return (
     <TooltipProvider>
       <ReactFlowProvider>
-        <main className="relative flex h-screen w-screen overflow-hidden bg-[var(--bg-app)]">
-          {/* Independent left sidebar with smooth slide/width transition (disabled while dragging) */}
-          <div
-            style={{ width: sidebarOpen ? `${sidebarWidth}px` : 0 }}
-            className={
-              draggingHandle === 'sidebar'
-                ? 'h-full shrink-0 overflow-hidden'
-                : sidebarOpen
-                  ? 'h-full shrink-0 overflow-hidden opacity-100 transition-[width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]'
-                  : 'pointer-events-none h-full shrink-0 overflow-hidden opacity-0 transition-[width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]'
-            }
-          >
-            <div style={{ width: `${sidebarWidth}px` }} className="h-full">
-              <WorkspaceSidebar />
-            </div>
+        <main className="relative h-screen w-screen overflow-hidden bg-[var(--bg-app)]">
+          {/* Layer 0: Permanent 100% × 100% infinite canvas — zero resize/reflow jitter */}
+          <div className="absolute inset-0 z-0 h-full w-full overflow-hidden">
+            <CanvasView
+              onQuickFeed={handleQuickFeed}
+              insetLeft={canvasInsetLeft}
+              insetRight={canvasInsetRight}
+            />
           </div>
 
-          {sidebarOpen && (
+          {/* Floating re-open buttons on Layer 1 when panels are collapsed */}
+          {!sidebarOpen && !(rightDockOpen && rightDockMaximized) && (
             <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="调整侧边栏宽度"
-              onPointerDown={(e) => startDrag('sidebar', e)}
-              onDoubleClick={() => {
-                setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)
-                try {
-                  localStorage.setItem(SIDEBAR_WIDTH_KEY, String(DEFAULT_SIDEBAR_WIDTH))
-                } catch {
-                  // ignore
-                }
-              }}
-              className="relative z-10 -mx-[1px] w-[3px] shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-[var(--border-strong)]"
-            />
-          )}
-
-          {/* Center infinite canvas */}
-          <div className="relative h-full min-w-0 flex-1 overflow-hidden">
-            {!sidebarOpen && (
-              <div className="wb-popover-in absolute top-2 left-2 z-20">
-                <Tooltip content="展开画布侧边栏 (Ctrl+B)" side="right">
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    onClick={() => setSidebarOpen(true)}
-                    className="h-6.5 w-6.5 bg-[var(--bg-card)]/90 shadow-xs transition-transform duration-150 active:scale-95"
-                    aria-label="展开左侧边栏"
-                  >
+              className={cn(
+                'wb-popover-in absolute top-2 z-20',
+                dockOnRight ? 'left-2' : 'right-2'
+              )}
+            >
+              <Tooltip content="展开画布侧边栏 (Ctrl+B)" side={dockOnRight ? 'right' : 'left'}>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={() => setSidebarOpen(true)}
+                  className="h-6.5 w-6.5 bg-[var(--bg-card)]/95 shadow-xs transition-transform duration-150 active:scale-95"
+                  aria-label="展开画布侧边栏"
+                >
+                  {dockOnRight ? (
                     <PanelLeftOpen className="h-3.5 w-3.5" />
-                  </Button>
-                </Tooltip>
-              </div>
-            )}
-
-            {!rightDockOpen && (
-              <div className="wb-popover-in absolute top-2 right-2 z-20">
-                <Tooltip content="展开右边栏 (Ctrl+J)" side="left">
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    onClick={() => setRightDockOpen(true)}
-                    className="h-6.5 w-6.5 bg-[var(--bg-card)]/90 shadow-xs transition-transform duration-150 active:scale-95"
-                    aria-label="展开右边栏"
-                  >
+                  ) : (
                     <PanelRightOpen className="h-3.5 w-3.5" />
-                  </Button>
-                </Tooltip>
-              </div>
-            )}
-
-            <CanvasView onQuickFeed={handleQuickFeed} />
-          </div>
-
-          {/* Stable splitter between canvas & right dock */}
-          {rightDockOpen && (
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="调整右边栏宽度"
-              onPointerDown={(e) => startDrag('rightDock', e)}
-              onDoubleClick={() => {
-                setRightDockWidth(DEFAULT_RIGHT_DOCK_WIDTH)
-                try {
-                  localStorage.setItem(RIGHT_DOCK_WIDTH_KEY, String(DEFAULT_RIGHT_DOCK_WIDTH))
-                } catch {
-                  // ignore
-                }
-              }}
-              className="relative z-10 -mx-[1px] w-[3px] shrink-0 cursor-col-resize bg-[var(--border-subtle)] transition-colors hover:bg-[var(--border-strong)]"
-            />
+                  )}
+                </Button>
+              </Tooltip>
+            </div>
           )}
 
-          {/* Right multi-tab dock: kept mounted when collapsed so terminals/browser stay alive */}
-          <div
-            style={{ width: rightDockOpen ? `${rightDockWidth}px` : 0 }}
-            className={
-              draggingHandle === 'rightDock'
-                ? 'h-full shrink-0 overflow-hidden'
-                : rightDockOpen
-                  ? 'h-full shrink-0 overflow-hidden opacity-100 transition-[width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]'
-                  : 'pointer-events-none h-full shrink-0 overflow-hidden opacity-0 transition-[width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]'
-            }
-          >
-            <div style={{ width: `${rightDockWidth}px` }} className="h-full">
-              <RightDock
-                ref={rightDockRef}
-                onQuickFeed={handleQuickFeed}
-                onDirectInject={handleDirectInject}
-              />
+          {!rightDockOpen && (
+            <div
+              className={cn(
+                'wb-popover-in absolute top-2 z-20',
+                dockOnRight ? 'right-2' : 'left-2'
+              )}
+            >
+              <Tooltip content="展开工作坞 (Ctrl+J)" side={dockOnRight ? 'left' : 'right'}>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={() => setRightDockOpen(true)}
+                  className="h-6.5 w-6.5 bg-[var(--bg-card)]/95 shadow-xs transition-transform duration-150 active:scale-95"
+                  aria-label="展开工作坞"
+                >
+                  {dockOnRight ? (
+                    <PanelRightOpen className="h-3.5 w-3.5" />
+                  ) : (
+                    <PanelLeftOpen className="h-3.5 w-3.5" />
+                  )}
+                </Button>
+              </Tooltip>
             </div>
+          )}
+
+          {/* Layer 1A: Floating Workspace Sidebar overlay */}
+          <div
+            style={{ width: `${sidebarWidth}px` }}
+            className={cn(
+              'absolute top-0 bottom-0 z-20 h-full',
+              dockOnRight
+                ? 'left-0 shadow-[2px_0_12px_rgba(0,0,0,0.06)]'
+                : 'right-0 shadow-[-2px_0_12px_rgba(0,0,0,0.06)]',
+              draggingHandle === 'sidebar'
+                ? ''
+                : 'transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+              sidebarOpen ? 'translate-x-0 opacity-100' : cn(sidebarHiddenTransform, 'pointer-events-none opacity-0')
+            )}
+          >
+            <WorkspaceSidebar side={dockOnRight ? 'left' : 'right'} />
+
+            {sidebarOpen && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="调整侧边栏宽度"
+                onPointerDown={(e) => startDrag('sidebar', e)}
+                onDoubleClick={() => {
+                  setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)
+                  try {
+                    localStorage.setItem(SIDEBAR_WIDTH_KEY, String(DEFAULT_SIDEBAR_WIDTH))
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className={cn(
+                  'absolute top-0 bottom-0 z-30 w-[5px] cursor-col-resize bg-transparent transition-colors hover:bg-[var(--border-strong)]/70',
+                  dockOnRight ? '-right-[2px]' : '-left-[2px]'
+                )}
+              />
+            )}
+          </div>
+
+          {/* Layer 1B: Floating Multi-Tab Work Dock overlay (draggable up to 100% fullscreen) */}
+          <div
+            style={{
+              width: rightDockMaximized ? '100%' : `${rightDockWidth}px`
+            }}
+            className={cn(
+              'absolute top-0 bottom-0 z-30 h-full',
+              dockOnRight ? 'right-0' : 'left-0',
+              !rightDockMaximized &&
+                (dockOnRight
+                  ? 'border-l border-[var(--border-subtle)] shadow-[-4px_0_18px_rgba(0,0,0,0.09)]'
+                  : 'border-r border-[var(--border-subtle)] shadow-[4px_0_18px_rgba(0,0,0,0.09)]'),
+              draggingHandle === 'rightDock'
+                ? ''
+                : 'transition-[width,transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+              rightDockOpen ? 'translate-x-0 opacity-100' : cn(dockHiddenTransform, 'pointer-events-none opacity-0')
+            )}
+          >
+            {rightDockOpen && !rightDockMaximized && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="调整工作坞宽度（拖至边缘自动全屏）"
+                onPointerDown={(e) => startDrag('rightDock', e)}
+                onDoubleClick={() => {
+                  setRightDockWidth(DEFAULT_RIGHT_DOCK_WIDTH)
+                  try {
+                    localStorage.setItem(RIGHT_DOCK_WIDTH_KEY, String(DEFAULT_RIGHT_DOCK_WIDTH))
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className={cn(
+                  'absolute top-0 bottom-0 z-40 w-[5px] cursor-col-resize bg-transparent transition-colors hover:bg-[var(--border-strong)]/80',
+                  dockOnRight ? '-left-[2px]' : '-right-[2px]'
+                )}
+              />
+            )}
+
+            <RightDock
+              ref={rightDockRef}
+              side={dockOnRight ? 'right' : 'left'}
+              onQuickFeed={handleQuickFeed}
+              onDirectInject={handleDirectInject}
+            />
           </div>
 
           {/* Transparent overlay while dragging splitters so xterm/webview don't swallow pointer */}

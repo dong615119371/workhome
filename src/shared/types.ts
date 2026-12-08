@@ -183,6 +183,7 @@ export interface WorkbenchSettings {
   smartGuides: boolean
   edgeStyle: EdgeStyle
   edgePortMode: EdgePortMode
+  dockSide: 'right' | 'left'
   // 文件与预览
   openWebFilesInBrowser: boolean
   copyPathMode: CopyPathMode
@@ -226,6 +227,7 @@ export const DEFAULT_WORKBENCH_SETTINGS: WorkbenchSettings = {
   smartGuides: true,
   edgeStyle: 'bezier',
   edgePortMode: 'locked',
+  dockSide: 'right',
   openWebFilesInBrowser: true,
   copyPathMode: 'absolute',
   showHiddenFiles: true,
@@ -252,8 +254,9 @@ export const DEFAULT_INJECTION_TEMPLATES: InjectionTemplate[] = [
   {
     id: 'generic',
     name: '通用短引用（推荐）',
-    template: '请先读取 {rel}，结合其中的结构与关系网继续推进。',
-    description: '兼容 agy / opencode / pi / claude 等全部终端 Agent，不触发 @ 补全弹窗'
+    template:
+      '请先读取 {rel}，结合其中的结构与关系网继续推进。如需往白板新开画布、并排落图或批注，先运行 workhome guide。',
+    description: '兼容 agy / opencode / pi / claude 等全部终端 Agent，并提示 AI 按需使用 workhome guide 双向落图'
   },
   {
     id: 'at-ref',

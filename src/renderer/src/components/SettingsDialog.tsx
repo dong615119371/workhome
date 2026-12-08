@@ -107,6 +107,17 @@ export function SettingsDialog(): React.JSX.Element {
                     />
                   </SettingRow>
 
+                  <SettingRow label="左右浮层布局" desc="互换画布菜单与终端工作坞的停靠侧，不牵动底层画布">
+                    <Segmented<'right' | 'left'>
+                      value={settings.dockSide}
+                      onChange={(v) => updateSettings({ dockSide: v })}
+                      options={[
+                        { value: 'right', label: '工作坞在右' },
+                        { value: 'left', label: '工作坞在左' }
+                      ]}
+                    />
+                  </SettingRow>
+
                   <SettingRow label="鼠标滚轮行为" desc="缩放模式下直接滚轮缩放，左键拖空白平移">
                     <Segmented<'zoom' | 'pan'>
                       value={settings.scrollMode}

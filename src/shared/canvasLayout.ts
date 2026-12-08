@@ -399,3 +399,67 @@ export function layoutSubgraph(
 
   return result
 }
+
+export interface FitViewportResult {
+  x: number
+  y: number
+  zoom: number
+}
+
+/**
+ * Computes a ReactFlow viewport { x, y, zoom } that centers the given graph bounding box
+ * inside the unobscured visible canvas strip [insetLeft, containerWidth - insetRight].
+ */
+export function computeVisibleFitViewport(
+  boxes: RectBox[],
+  containerWidth: number,
+  containerHeight: number,
+  options: {
+    insetLeft?: number
+    insetRight?: number
+    padding?: number
+    minZoom?: number
+    maxZoom?: number
+  } = {}
+): FitViewportResult | null {
+  if (boxes.length === 0 || containerWidth <= 0 || containerHeight <= 0) return null
+
+  const insetLeft = Math.max(0, options.insetLeft ?? 0)
+  const insetRight = Math.max(0, options.insetRight ?? 0)
+  const visibleWidth = containerWidth - insetLeft - insetRight
+  const visibleHeight = containerHeight
+  if (visibleWidth < 80 || visibleHeight < 80) return null
+
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const b of boxes) {
+    if (b.x < minX) minX = b.x
+    if (b.y < minY) minY = b.y
+    if (b.x + b.width > maxX) maxX = b.x + b.width
+    if (b.y + b.height > maxY) maxY = b.y + b.height
+  }
+
+  const graphW = Math.max(1, maxX - minX)
+  const graphH = Math.max(1, maxY - minY)
+  const padding = Math.min(0.45, Math.max(0, options.padding ?? 0.22))
+  const minZoom = options.minZoom ?? 0.2
+  const maxZoom = options.maxZoom ?? 1
+
+  const usableW = visibleWidth * (1 - padding)
+  const usableH = visibleHeight * (1 - padding)
+  const rawZoom = Math.min(usableW / graphW, usableH / graphH)
+  const zoom = Math.max(minZoom, Math.min(maxZoom, rawZoom))
+
+  const visibleCenterX = insetLeft + visibleWidth / 2
+  const visibleCenterY = visibleHeight / 2
+  const graphCenterX = minX + graphW / 2
+  const graphCenterY = minY + graphH / 2
+
+  return {
+    x: visibleCenterX - graphCenterX * zoom,
+    y: visibleCenterY - graphCenterY * zoom,
+    zoom
+  }
+}

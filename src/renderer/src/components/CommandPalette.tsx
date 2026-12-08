@@ -2,10 +2,13 @@ import * as React from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Command } from 'cmdk'
 import {
+  ArrowLeftRight,
   Eye,
   FilePlus,
   FileText,
   FolderOpen,
+  Maximize2,
+  Minimize2,
   Moon,
   PanelLeft,
   PanelRight,
@@ -37,6 +40,8 @@ export function CommandPalette({
   const theme = useWorkbenchStore((s) => s.theme)
   const sidebarOpen = useWorkbenchStore((s) => s.sidebarOpen)
   const rightDockOpen = useWorkbenchStore((s) => s.rightDockOpen)
+  const rightDockMaximized = useWorkbenchStore((s) => s.rightDockMaximized)
+  const dockSide = useWorkbenchStore((s) => s.settings.dockSide)
 
   const openCanvas = useWorkbenchStore((s) => s.openCanvas)
   const createCanvas = useWorkbenchStore((s) => s.createCanvas)
@@ -44,6 +49,8 @@ export function CommandPalette({
   const toggleTheme = useWorkbenchStore((s) => s.toggleTheme)
   const setSidebarOpen = useWorkbenchStore((s) => s.setSidebarOpen)
   const setRightDockOpen = useWorkbenchStore((s) => s.setRightDockOpen)
+  const toggleRightDockMaximized = useWorkbenchStore((s) => s.toggleRightDockMaximized)
+  const updateSettings = useWorkbenchStore((s) => s.updateSettings)
   const openNewRightTab = useWorkbenchStore((s) => s.openNewRightTab)
   const setCompileSheetOpen = useWorkbenchStore((s) => s.setCompileSheetOpen)
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen)
@@ -156,10 +163,33 @@ export function CommandPalette({
                   className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-2 text-xs text-[var(--text-primary)] aria-selected:bg-[var(--bg-hover)]"
                 >
                   <PanelRight className="h-3.5 w-3.5 opacity-70" />
-                  <span>{rightDockOpen ? '收起右边栏' : '展开右边栏'}</span>
+                  <span>{rightDockOpen ? '收起工作坞' : '展开工作坞'}</span>
                   <span className="ml-auto font-mono text-[10px] text-[var(--text-muted)]">
                     Ctrl+J
                   </span>
+                </Command.Item>
+                <Command.Item
+                  onSelect={() => run(toggleRightDockMaximized)}
+                  className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-2 text-xs text-[var(--text-primary)] aria-selected:bg-[var(--bg-hover)]"
+                >
+                  {rightDockMaximized ? (
+                    <Minimize2 className="h-3.5 w-3.5 opacity-70" />
+                  ) : (
+                    <Maximize2 className="h-3.5 w-3.5 opacity-70" />
+                  )}
+                  <span>{rightDockMaximized ? '还原工作坞分屏' : '全屏铺满工作坞'}</span>
+                  <span className="ml-auto font-mono text-[10px] text-[var(--text-muted)]">
+                    Ctrl+Shift+J
+                  </span>
+                </Command.Item>
+                <Command.Item
+                  onSelect={() =>
+                    run(() => updateSettings({ dockSide: dockSide === 'right' ? 'left' : 'right' }))
+                  }
+                  className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-2 text-xs text-[var(--text-primary)] aria-selected:bg-[var(--bg-hover)]"
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5 opacity-70" />
+                  <span>互换左右浮层位置</span>
                 </Command.Item>
                 <Command.Item
                   onSelect={() => run(openNewRightTab)}

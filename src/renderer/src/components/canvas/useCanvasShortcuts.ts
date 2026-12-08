@@ -3,6 +3,8 @@ import { useWorkbenchStore } from '@/store/workbenchStore'
 
 interface UseCanvasShortcutsOptions {
   wrapperRef: React.RefObject<HTMLDivElement | null>
+  insetLeft?: number
+  insetRight?: number
   screenToFlowPosition: (position: { x: number; y: number }) => { x: number; y: number }
   zoomIn: (opts?: { duration?: number }) => Promise<boolean>
   zoomOut: (opts?: { duration?: number }) => Promise<boolean>
@@ -11,6 +13,8 @@ interface UseCanvasShortcutsOptions {
 
 export function useCanvasShortcuts({
   wrapperRef,
+  insetLeft = 0,
+  insetRight = 0,
   screenToFlowPosition,
   zoomIn,
   zoomOut,
@@ -73,7 +77,10 @@ export function useCanvasShortcuts({
         if (useWorkbenchStore.getState().clipboardCard) {
           e.preventDefault()
           const rect = wrapperRef.current?.getBoundingClientRect()
-          const cx = rect ? rect.left + rect.width / 2 : window.innerWidth / 2
+          const totalW = rect ? rect.width : window.innerWidth
+          const leftEdge = rect ? rect.left : 0
+          const visW = Math.max(120, totalW - insetLeft - insetRight)
+          const cx = leftEdge + insetLeft + visW / 2
           const cy = rect ? rect.top + rect.height / 2 : window.innerHeight / 2
           const pos = screenToFlowPosition({ x: cx, y: cy })
           pasteCardAt(pos.x - 110 + Math.random() * 24, pos.y - 50 + Math.random() * 24)
@@ -88,7 +95,18 @@ export function useCanvasShortcuts({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [copyNode, duplicateNode, pasteCardAt, screenToFlowPosition, wrapperRef, zoomIn, zoomOut, zoomTo])
+  }, [
+    copyNode,
+    duplicateNode,
+    insetLeft,
+    insetRight,
+    pasteCardAt,
+    screenToFlowPosition,
+    wrapperRef,
+    zoomIn,
+    zoomOut,
+    zoomTo
+  ])
 
   return { altPressed }
 }

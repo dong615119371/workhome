@@ -8,6 +8,7 @@ import {
   FolderSearch,
   Moon,
   PanelLeftClose,
+  PanelRightClose,
   Pencil,
   Plus,
   RefreshCw,
@@ -20,7 +21,11 @@ import { isImeEvent } from '@/lib/ime'
 import { Button, Tooltip } from './ui/primitives'
 import { cn } from '@/lib/utils'
 
-export function WorkspaceSidebar(): React.JSX.Element {
+interface WorkspaceSidebarProps {
+  side?: 'left' | 'right'
+}
+
+export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): React.JSX.Element {
   const workspaceFolder = useWorkbenchStore((s) => s.workspaceFolder)
   const canvases = useWorkbenchStore((s) => s.canvases)
   const activeCanvasPath = useWorkbenchStore((s) => s.activeCanvasPath)
@@ -74,7 +79,14 @@ export function WorkspaceSidebar(): React.JSX.Element {
   }
 
   return (
-    <aside className="flex h-full w-full flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] text-[var(--text-primary)]">
+    <aside
+      className={cn(
+        'flex h-full w-full flex-col bg-[var(--bg-sidebar)] text-[var(--text-primary)]',
+        side === 'left'
+          ? 'border-r border-[var(--border-subtle)]'
+          : 'border-l border-[var(--border-subtle)]'
+      )}
+    >
       {/* Workspace directory header */}
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-2">
         <Tooltip content={workspaceFolder || '选择工作区目录'} side="bottom">
@@ -124,7 +136,11 @@ export function WorkspaceSidebar(): React.JSX.Element {
               onClick={() => setSidebarOpen(false)}
               aria-label="收起侧边栏"
             >
-              <PanelLeftClose className="h-3.5 w-3.5" />
+              {side === 'left' ? (
+                <PanelLeftClose className="h-3.5 w-3.5" />
+              ) : (
+                <PanelRightClose className="h-3.5 w-3.5" />
+              )}
             </Button>
           </Tooltip>
         </div>

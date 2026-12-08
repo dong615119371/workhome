@@ -18,6 +18,7 @@ import { CanvasFloatingToolbar } from './canvas/CanvasFloatingToolbar'
 import { CanvasContextMenu, type CanvasContextTarget } from './canvas/CanvasContextMenu'
 import { useCanvasShortcuts } from './canvas/useCanvasShortcuts'
 import { computeSmartGuides, type AlignmentGuide } from '@shared/alignmentGuides'
+import { computeVisibleFitViewport } from '@shared/canvasLayout'
 import {
   useWorkbenchStore,
   type WorkbenchEdge,
@@ -34,9 +35,15 @@ const edgeTypes: EdgeTypes = {
 
 interface CanvasViewProps {
   onQuickFeed: () => Promise<void>
+  insetLeft?: number
+  insetRight?: number
 }
 
-export function CanvasView({ onQuickFeed }: CanvasViewProps): React.JSX.Element {
+export function CanvasView({
+  onQuickFeed,
+  insetLeft = 0,
+  insetRight = 0
+}: CanvasViewProps): React.JSX.Element {
   const nodes = useWorkbenchStore((s) => s.nodes)
   const edges = useWorkbenchStore((s) => s.edges)
   const settings = useWorkbenchStore((s) => s.settings)
@@ -53,11 +60,51 @@ export function CanvasView({ onQuickFeed }: CanvasViewProps): React.JSX.Element 
   const [ctxMenu, setCtxMenu] = React.useState<CanvasContextTarget | null>(null)
   const [guides, setGuides] = React.useState<AlignmentGuide[]>([])
 
-  const { screenToFlowPosition, fitView, zoomIn, zoomOut, zoomTo, setCenter, getZoom } =
-    useReactFlow()
+  const {
+    screenToFlowPosition,
+    fitView,
+    setViewport,
+    zoomIn,
+    zoomOut,
+    zoomTo,
+    getZoom
+  } = useReactFlow()
+
+  const insetsRef = React.useRef({ insetLeft, insetRight })
+  insetsRef.current = { insetLeft, insetRight }
+
+  const fitVisibleArea = React.useCallback(
+    (duration = 240) => {
+      const rect = wrapperRef.current?.getBoundingClientRect()
+      const allNodes = useWorkbenchStore.getState().nodes
+      if (rect && allNodes.length > 0) {
+        const boxes = allNodes.map((n) => ({
+          x: n.position.x,
+          y: n.position.y,
+          width: n.measured?.width ?? n.width ?? 260,
+          height: n.measured?.height ?? n.height ?? 120
+        }))
+        const vp = computeVisibleFitViewport(boxes, rect.width, rect.height, {
+          insetLeft: insetsRef.current.insetLeft,
+          insetRight: insetsRef.current.insetRight,
+          padding: 0.22,
+          minZoom: 0.2,
+          maxZoom: 1
+        })
+        if (vp) {
+          void setViewport(vp, { duration })
+          return
+        }
+      }
+      void fitView({ padding: 0.22, maxZoom: 1, duration })
+    },
+    [fitView, setViewport]
+  )
 
   const { altPressed } = useCanvasShortcuts({
     wrapperRef,
+    insetLeft,
+    insetRight,
     screenToFlowPosition,
     zoomIn,
     zoomOut,
@@ -121,37 +168,49 @@ export function CanvasView({ onQuickFeed }: CanvasViewProps): React.JSX.Element 
     [altPressed, guides.length, onNodesChange, settings.smartGuides]
   )
 
-  // Fly to searched node from Ctrl+K command palette
+  // Fly to searched node from Ctrl+K command palette (centered in unobscured visible strip)
   React.useEffect(() => {
     if (!focusNodeRequest) return
     const target = useWorkbenchStore
       .getState()
       .nodes.find((n) => n.id === focusNodeRequest.nodeId)
     if (!target) return
+    const rect = wrapperRef.current?.getBoundingClientRect()
     const w = target.measured?.width ?? target.width ?? 260
     const h = target.measured?.height ?? target.height ?? 120
-    void setCenter(target.position.x + w / 2, target.position.y + h / 2, {
-      zoom: Math.max(getZoom(), 0.95),
-      duration: 280
-    })
-  }, [focusNodeRequest, getZoom, setCenter])
+    const zoom = Math.max(getZoom(), 0.95)
+    const cx = target.position.x + w / 2
+    const cy = target.position.y + h / 2
+    const visCenterX = rect
+      ? insetsRef.current.insetLeft +
+        Math.max(80, rect.width - insetsRef.current.insetLeft - insetsRef.current.insetRight) / 2
+      : window.innerWidth / 2
+    const visCenterY = rect ? rect.height / 2 : window.innerHeight / 2
+    void setViewport(
+      { x: visCenterX - cx * zoom, y: visCenterY - cy * zoom, zoom },
+      { duration: 280 }
+    )
+  }, [focusNodeRequest, getZoom, setViewport])
 
-  // Fit view when switching canvas files
+  // Fit view inside visible unobscured region when switching canvas files
   React.useEffect(() => {
     if (!activeCanvasPath) return
     const t = setTimeout(() => {
-      void fitView({ padding: 0.22, maxZoom: 1, duration: 240 })
+      fitVisibleArea(240)
     }, 40)
     return () => clearTimeout(t)
-  }, [activeCanvasPath, fitView])
+  }, [activeCanvasPath, fitVisibleArea])
 
   const addCardAtCenter = React.useCallback(() => {
     const rect = wrapperRef.current?.getBoundingClientRect()
-    const cx = rect ? rect.left + rect.width / 2 : window.innerWidth / 2
+    const totalW = rect ? rect.width : window.innerWidth
+    const leftEdge = rect ? rect.left : 0
+    const visW = Math.max(120, totalW - insetLeft - insetRight)
+    const cx = leftEdge + insetLeft + visW / 2
     const cy = rect ? rect.top + rect.height / 2 : window.innerHeight / 2
     const pos = screenToFlowPosition({ x: cx, y: cy })
     addCardAt(pos.x - 130, pos.y - 60)
-  }, [addCardAt, screenToFlowPosition])
+  }, [addCardAt, insetLeft, insetRight, screenToFlowPosition])
 
   const handlePaneDoubleClick = React.useCallback(
     (e: React.MouseEvent) => {
@@ -265,9 +324,12 @@ export function CanvasView({ onQuickFeed }: CanvasViewProps): React.JSX.Element 
       {/* Crisp 1px smart alignment guide overlay in viewport coordinates */}
       {guides.length > 0 && <CanvasAlignmentGuides guides={guides} />}
 
-      {/* Quiet empty-state cue */}
+      {/* Quiet empty-state cue centered in unobscured canvas strip */}
       {nodes.length === 0 && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+        <div
+          style={{ paddingLeft: insetLeft, paddingRight: insetRight }}
+          className="pointer-events-none absolute inset-0 flex items-center justify-center transition-[padding] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+        >
           <div className="text-center text-xs leading-6 text-[var(--text-muted)]">
             <p className="text-sm font-medium text-[var(--text-secondary)]">空白画布</p>
             <p className="mt-1">
@@ -281,18 +343,20 @@ export function CanvasView({ onQuickFeed }: CanvasViewProps): React.JSX.Element 
       )}
 
       <CanvasFloatingToolbar
+        insetLeft={insetLeft}
+        insetRight={insetRight}
         onAddCardAtCenter={addCardAtCenter}
         onZoomOut={() => void zoomOut({ duration: 200 })}
         onZoomTo100={() => void zoomTo(1, { duration: 220 })}
         onZoomIn={() => void zoomIn({ duration: 200 })}
-        onFitView={() => void fitView({ padding: 0.22, maxZoom: 1, duration: 240 })}
+        onFitView={() => fitVisibleArea(240)}
       />
 
       <CanvasContextMenu
         target={ctxMenu}
         onClose={closeCtxMenu}
         onQuickFeed={onQuickFeed}
-        onFitView={() => void fitView({ padding: 0.22, maxZoom: 1, duration: 180 })}
+        onFitView={() => fitVisibleArea(180)}
         onZoomTo100={() => void zoomTo(1, { duration: 140 })}
       />
     </div>

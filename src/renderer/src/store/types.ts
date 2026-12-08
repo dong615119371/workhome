@@ -161,6 +161,7 @@ export interface UiSettingsSlice {
   settings: WorkbenchSettings
   sidebarOpen: boolean
   rightDockOpen: boolean
+  rightDockMaximized: boolean
   compileSheetOpen: boolean
   commandPaletteOpen: boolean
   settingsOpen: boolean
@@ -172,6 +173,8 @@ export interface UiSettingsSlice {
   resetSettings: () => void
   setSidebarOpen: (open: boolean) => void
   setRightDockOpen: (open: boolean) => void
+  setRightDockMaximized: (maximized: boolean) => void
+  toggleRightDockMaximized: () => void
   setCompileSheetOpen: (open: boolean) => void
   setCommandPaletteOpen: (open: boolean) => void
   setSettingsOpen: (open: boolean) => void

@@ -18,11 +18,27 @@ describe('workhome CLI API', () => {
     }
   })
 
-  it('exposes self-documenting help and machine-readable JSON schema', () => {
+  it('exposes self-documenting help, one-shot guide, and machine-readable JSON schema', () => {
     const helpRes = runCli(['--help'], { cwd: tmpDir, env: {} })
     expect(helpRes.exitCode).toBe(0)
     expect(helpRes.stdout).toContain('非破坏性')
     expect(helpRes.stdout).toContain('canvas propose')
+    expect(helpRes.stdout).toContain('workhome guide')
+
+    const guideRes = runCli(['guide'], { cwd: tmpDir, env: { WORKHOME_WORKSPACE: tmpDir } })
+    expect(guideRes.exitCode).toBe(0)
+    expect(guideRes.stdout).toContain('# Workhome Agent Guide')
+    expect(guideRes.stdout).toContain('workhome canvas propose --stdin --json')
+    expect(guideRes.stdout).toContain(tmpDir)
+
+    const guideJsonRes = runCli(['guide', '--json'], {
+      cwd: tmpDir,
+      env: { WORKHOME_WORKSPACE: tmpDir }
+    })
+    expect(guideJsonRes.exitCode).toBe(0)
+    const guideJson = JSON.parse(guideJsonRes.stdout)
+    expect(guideJson.context.workspaceFolder).toBe(tmpDir)
+    expect(guideJson.schema.enums.cardColor).toContain('glow')
 
     const schemaRes = runCli(['schema'], { cwd: tmpDir, env: {} })
     expect(schemaRes.exitCode).toBe(0)

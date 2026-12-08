@@ -51,6 +51,7 @@ export const createUiSettingsSlice: WorkbenchSliceCreator<UiSettingsSlice> = (se
   settings: loadSettings(),
   sidebarOpen: getInitialBool('wb-sidebar-open', true),
   rightDockOpen: getInitialBool('wb-rightdock-open', true),
+  rightDockMaximized: getInitialBool('wb-rightdock-max', false),
   compileSheetOpen: false,
   commandPaletteOpen: false,
   settingsOpen: false,
@@ -102,6 +103,28 @@ export const createUiSettingsSlice: WorkbenchSliceCreator<UiSettingsSlice> = (se
       // ignore
     }
     set({ rightDockOpen: open })
+  },
+
+  setRightDockMaximized: (maximized) => {
+    try {
+      localStorage.setItem('wb-rightdock-max', String(maximized))
+      if (maximized) localStorage.setItem('wb-rightdock-open', 'true')
+    } catch {
+      // ignore
+    }
+    set((s) => ({
+      rightDockMaximized: maximized,
+      rightDockOpen: maximized ? true : s.rightDockOpen
+    }))
+  },
+
+  toggleRightDockMaximized: () => {
+    const s = get()
+    if (!s.rightDockOpen) {
+      get().setRightDockMaximized(true)
+    } else {
+      get().setRightDockMaximized(!s.rightDockMaximized)
+    }
   },
 
   setCompileSheetOpen: (open) => {

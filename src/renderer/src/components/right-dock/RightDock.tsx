@@ -6,6 +6,9 @@ import {
   Folder,
   GitCompareArrows,
   Globe,
+  Maximize2,
+  Minimize2,
+  PanelLeftClose,
   PanelRightClose,
   Plus,
   Terminal as TerminalIcon,
@@ -30,6 +33,7 @@ export interface RightDockHandle {
 }
 
 interface RightDockProps {
+  side?: 'right' | 'left'
   onQuickFeed: () => Promise<void>
   onDirectInject: (markdown: string) => void
 }
@@ -54,8 +58,9 @@ function getTabIcon(type: RightTab['type']): React.ReactNode {
 }
 
 export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
-  function RightDock({ onQuickFeed, onDirectInject }, ref) {
+  function RightDock({ side = 'right', onQuickFeed, onDirectInject }, ref) {
     const rightDockOpen = useWorkbenchStore((s) => s.rightDockOpen)
+    const rightDockMaximized = useWorkbenchStore((s) => s.rightDockMaximized)
     const rightTabs = useWorkbenchStore((s) => s.rightTabs)
     const activeRightTabId = useWorkbenchStore((s) => s.activeRightTabId)
     const setActiveRightTab = useWorkbenchStore((s) => s.setActiveRightTab)
@@ -66,6 +71,7 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
     const closeOtherRightTabs = useWorkbenchStore((s) => s.closeOtherRightTabs)
     const closeAllRightTabs = useWorkbenchStore((s) => s.closeAllRightTabs)
     const setRightDockOpen = useWorkbenchStore((s) => s.setRightDockOpen)
+    const toggleRightDockMaximized = useWorkbenchStore((s) => s.toggleRightDockMaximized)
     const addCardAt = useWorkbenchStore((s) => s.addCardAt)
     const showToast = useWorkbenchStore((s) => s.showToast)
 
@@ -263,22 +269,51 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
             </Tooltip>
           </div>
 
-          {/* Single collapse button on the right */}
-          <Tooltip content="收起右边栏 (Ctrl+J)" side="bottom">
-            <button
-              type="button"
-              aria-label="收起右边栏"
-              onClick={() => setRightDockOpen(false)}
-              className={cn(
-                'flex h-5.5 w-5.5 shrink-0 cursor-pointer items-center justify-center rounded transition-colors',
-                isDarkSurface
-                  ? 'text-[#9d988f] hover:bg-white/10 hover:text-[#f2eee7]'
-                  : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-              )}
+          {/* Maximize/restore + collapse controls */}
+          <div className="flex shrink-0 items-center gap-0.5">
+            <Tooltip
+              content={rightDockMaximized ? '还原分屏 (Ctrl+Shift+J)' : '全屏工作坞 (Ctrl+Shift+J)'}
+              side="bottom"
             >
-              <PanelRightClose className="h-3.5 w-3.5" />
-            </button>
-          </Tooltip>
+              <button
+                type="button"
+                aria-label={rightDockMaximized ? '还原工作坞宽度' : '最大化工作坞'}
+                onClick={toggleRightDockMaximized}
+                className={cn(
+                  'flex h-5.5 w-5.5 shrink-0 cursor-pointer items-center justify-center rounded transition-colors',
+                  isDarkSurface
+                    ? 'text-[#9d988f] hover:bg-white/10 hover:text-[#f2eee7]'
+                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                )}
+              >
+                {rightDockMaximized ? (
+                  <Minimize2 className="h-3 w-3" />
+                ) : (
+                  <Maximize2 className="h-3 w-3" />
+                )}
+              </button>
+            </Tooltip>
+
+            <Tooltip content="收起工作坞，露出底层画布 (Ctrl+J)" side="bottom">
+              <button
+                type="button"
+                aria-label="收起工作坞"
+                onClick={() => setRightDockOpen(false)}
+                className={cn(
+                  'flex h-5.5 w-5.5 shrink-0 cursor-pointer items-center justify-center rounded transition-colors',
+                  isDarkSurface
+                    ? 'text-[#9d988f] hover:bg-white/10 hover:text-[#f2eee7]'
+                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                )}
+              >
+                {side === 'right' ? (
+                  <PanelRightClose className="h-3.5 w-3.5" />
+                ) : (
+                  <PanelLeftClose className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </Tooltip>
+          </div>
         </div>
 
         {/* Tab content stack (keep terminal & browser mounted when inactive so sessions persist) */}

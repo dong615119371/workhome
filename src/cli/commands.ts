@@ -33,7 +33,13 @@ import {
   writeCompiledMarkdown
 } from '../main/fs'
 import { getBoolFlag, getNumberFlag, getStringFlag, parseArgv } from './argParser'
-import { buildHelpText, buildSchemaPayload, CLI_VERSION, NON_DESTRUCTIVE_ERROR } from './docs'
+import {
+  buildGuideText,
+  buildHelpText,
+  buildSchemaPayload,
+  CLI_VERSION,
+  NON_DESTRUCTIVE_ERROR
+} from './docs'
 
 export interface CliIo {
   cwd?: string
@@ -300,6 +306,51 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
       return {
         exitCode: 0,
         stdout: JSON.stringify(buildSchemaPayload(), null, 2) + '\n',
+        stderr: ''
+      }
+    }
+
+    if (resource === 'guide') {
+      const workspaceFolder = resolveWorkspaceFolder(parsed.flags, cwd, env)
+      let activeCanvasPath: string | null = null
+      let canvases: { name: string; nodeCount: number; isActive: boolean }[] = []
+      try {
+        const info = listWorkspaceCanvases(workspaceFolder)
+        try {
+          activeCanvasPath = resolveCanvasPath(
+            workspaceFolder,
+            getStringFlag(parsed.flags, 'canvas'),
+            env
+          )
+        } catch {
+          activeCanvasPath = readWorkspaceSessionState(workspaceFolder)?.activeCanvasPath ?? null
+        }
+        canvases = info.canvases.map((c) => ({
+          name: c.name,
+          nodeCount: c.nodeCount,
+          isActive: samePath(c.fullPath, activeCanvasPath)
+        }))
+      } catch {
+        // Workspace may not exist yet; still output static guide
+      }
+      const ctx = {
+        workspaceFolder,
+        activeCanvasName: activeCanvasPath
+          ? path.basename(activeCanvasPath, path.extname(activeCanvasPath))
+          : null,
+        canvases
+      }
+      if (asJson) {
+        return {
+          exitCode: 0,
+          stdout:
+            JSON.stringify({ context: ctx, schema: buildSchemaPayload() }, null, 2) + '\n',
+          stderr: ''
+        }
+      }
+      return {
+        exitCode: 0,
+        stdout: buildGuideText(ctx) + '\n',
         stderr: ''
       }
     }

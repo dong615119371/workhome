@@ -21,6 +21,7 @@ export function buildHelpText(): string {
     '  - 所有命令均支持 `--json` 输出结构化 JSON，支持 `--workspace <dir>` 与 `--canvas <名称或路径>`。',
     '',
     '只读查询：',
+    '  workhome guide                                       一次性输出完整 Agent 指南+范例+当前状态（别名：WorkHomeHelper）',
     '  workhome status                                      查看当前工作区与活动画布',
     '  workhome schema                                      输出批量 JSON Schema 与最小范例',
     '  workhome canvas list [--json]                        列出全部 .canvas 画布',
@@ -43,6 +44,62 @@ export function buildHelpText(): string {
     `  连线线型 (--pattern): ${VALID_EDGE_PATTERNS.join(' | ')}`,
     `  锚点方向 (--*-side):  ${VALID_CANVAS_SIDES.join(' | ')}`,
     '  排版方向 (--layout):  lr（左到右分层，默认）| tb（上到下分层）| grid（网格）'
+  ].join('\n')
+}
+
+export function buildGuideText(context?: {
+  workspaceFolder: string
+  activeCanvasName: string | null
+  canvases: { name: string; nodeCount: number; isActive: boolean }[]
+}): string {
+  const schema = buildSchemaPayload()
+  const proposeExample = (schema.examples as { proposeSideBySide: { stdin: unknown } })
+    .proposeSideBySide.stdin
+  const createExample = {
+    cards: [
+      { ref: 'root', title: '核心目标', body: '方案总览说明', color: 'glow' },
+      { ref: 'sub1', title: '模块 A', body: '关键实现细节', color: 'sage' },
+      { ref: 'risk', title: '风险约束', body: '需要避开的坑', color: 'rust' }
+    ],
+    edges: [
+      { from: 'root', to: 'sub1', label: '拆解', color: 'sage' },
+      { from: 'risk', to: 'root', label: '约束', color: 'rust', pattern: 'dashed' }
+    ]
+  }
+
+  const ctxLines = context
+    ? [
+        '当前会话上下文：',
+        `  工作区:   ${context.workspaceFolder}`,
+        `  活动画布: ${context.activeCanvasName ?? '（未指定）'}`,
+        `  已有画布: ${
+          context.canvases.length > 0
+            ? context.canvases
+                .map((c) => `${c.isActive ? '*' : ''}${c.name}(${c.nodeCount}卡)`)
+                .join(' / ')
+            : '（空）'
+        }`,
+        ''
+      ]
+    : []
+
+  return [
+    `# Workhome Agent Guide (v${CLI_VERSION})`,
+    '',
+    ...ctxLines,
+    buildHelpText(),
+    '',
+    '快速范例 1 — 在当前画布右侧空白区并排落图 + 指向人类卡片 C1 做批注：',
+    '  workhome canvas propose --stdin --json',
+    JSON.stringify(proposeExample, null, 2),
+    '',
+    '快速范例 2 — 新开一张独立画布并自动分层排版：',
+    '  workhome canvas create "新方案名" --stdin --json',
+    JSON.stringify(createExample, null, 2),
+    '',
+    '快速范例 3 — 单卡批注并连线：',
+    '  workhome card add --title "疑问" --body "此处边界待确认" --color amber --near C1 --json',
+    '  workhome edge add --from B1 --to C1 --label "批注" --color amber --pattern dashed --json'
   ].join('\n')
 }
 

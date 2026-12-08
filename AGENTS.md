@@ -16,7 +16,7 @@
   - `compiler.ts` — adaptive Markdown compiler (pure trees -> indented outline; DAG/cycles -> Mermaid `flowchart LR` + Kahn layers + neighborhood)
   - `edgeRouter.ts` — pure edge router (port locking, port spreading, parallel separation, obstacle bypass)
   - `alignmentGuides.ts` — smart guide snapping calculation
-  - `canvasLayout.ts` — pure layered DAG/grid auto-layout, card size estimation, bounds, and port inference
+  - `canvasLayout.ts` — pure layered DAG/grid auto-layout, card size estimation, bounds, port inference, and visible-strip FitView math
   - `canvasMutation.ts` — strict non-destructive append-only canvas mutation engine & visual preset validators
 - `src/cli/` — standalone AI Agent CLI (`workhome`, bundled to `out/main/cli.js`):
   - `index.ts` — Node CLI entrypoint (piped stdin + exit code wiring)
@@ -25,7 +25,7 @@
   - `docs.ts` — `--help` collaboration protocol & machine-readable `schema` payload
 - `src/main/` — Electron main process:
   - `index.ts` — window creation, `<webview>` hardening, IPC handler wiring, workspace watcher lifecycle
-  - `cliShim.ts` — generates session-scoped `<userData>/cli-bin/workhome(.cmd)` wrappers (`ELECTRON_RUN_AS_NODE=1`)
+  - `cliShim.ts` — generates session-scoped `<userData>/cli-bin/workhome(.cmd)` & `WorkHomeHelper(.cmd)` wrappers (`ELECTRON_RUN_AS_NODE=1`)
   - `fs/` — workspace filesystem services:
     - `pathGuard.ts` — `assertInsideWorkspace`, `atomicWriteFileSync`, filename sanitizers
     - `starterCanvas.ts` — starter & empty `CanvasDoc` builders
@@ -39,7 +39,7 @@
   - `localPreviewServer.ts` — `127.0.0.1` workspace static preview HTTP server
 - `src/preload/index.ts` — `contextBridge` API exposed at `window.workbench`
 - `src/renderer/src/`:
-  - `App.tsx` — root shell, panel resize handles, global shortcuts, quick-feed orchestration
+  - `App.tsx` — dual-layer shell (Layer 0 full-bleed canvas + Layer 1 floating sidebar/dock with 100% maximize & left/right swap), global shortcuts, quick-feed orchestration
   - `store/`:
     - `workbenchStore.ts` — Zustand store combiner & public type/codec re-exports
     - `types.ts` — slice & node/edge/tab TypeScript interfaces

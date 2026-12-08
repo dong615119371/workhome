@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { CanvasDoc } from '@shared/types'
-import { computeCanvasBounds, layoutSubgraph } from '@shared/canvasLayout'
+import {
+  computeCanvasBounds,
+  computeVisibleFitViewport,
+  layoutSubgraph
+} from '@shared/canvasLayout'
 import { appendCardToDoc, appendSubgraphToDoc } from '@shared/canvasMutation'
 
 function makeHumanDoc(): CanvasDoc {
@@ -154,5 +158,24 @@ describe('canvasLayout & canvasMutation', () => {
     // Must step down to avoid overlapping C2 at (400, 80)
     expect(res.card.y).toBeGreaterThan(210)
     expect(res.nextDoc.nodes.slice(0, 2)).toEqual(base.nodes)
+  })
+
+  it('computeVisibleFitViewport centers graph inside unobscured strip between left and right overlays', () => {
+    const boxes = [
+      { x: 0, y: 0, width: 200, height: 100 },
+      { x: 200, y: 0, width: 200, height: 100 }
+    ]
+    // Container 1400×900, left sidebar 200px, right dock 600px -> visible strip is [200..800], center X = 500
+    const vp = computeVisibleFitViewport(boxes, 1400, 900, {
+      insetLeft: 200,
+      insetRight: 600,
+      padding: 0.2,
+      maxZoom: 1
+    })
+    expect(vp).not.toBeNull()
+    // Graph center X = 200 -> screen center X = vp.x + 200 * vp.zoom must equal 500
+    expect(Math.round(vp!.x + 200 * vp!.zoom)).toBe(500)
+    // Graph center Y = 50 -> screen center Y = vp.y + 50 * vp.zoom must equal 450
+    expect(Math.round(vp!.y + 50 * vp!.zoom)).toBe(450)
   })
 })

@@ -46,11 +46,35 @@ export function ensureCliBinDir(userDataDir: string, appPath: string): string | 
     ''
   ]
   fs.writeFileSync(shPath, shLines.join('\n'), 'utf8')
+
+  // Convenience alias `WorkHomeHelper` forwarding straight to `workhome guide`
+  const helperCmdPath = path.join(binDir, 'WorkHomeHelper.cmd')
+  const helperCmdLines = [
+    '@echo off',
+    'setlocal',
+    'chcp 65001 >nul',
+    'set "ELECTRON_RUN_AS_NODE=1"',
+    `"${nodeExec}" "${cliBundlePath}" guide %*`,
+    'exit /b %ERRORLEVEL%',
+    ''
+  ]
+  fs.writeFileSync(helperCmdPath, helperCmdLines.join('\r\n'), 'utf8')
+
+  const helperShPath = path.join(binDir, 'WorkHomeHelper')
+  const helperShLines = [
+    '#!/bin/sh',
+    `ELECTRON_RUN_AS_NODE=1 exec "${posixExec}" "${posixCli}" guide "$@"`,
+    ''
+  ]
+  fs.writeFileSync(helperShPath, helperShLines.join('\n'), 'utf8')
+
   if (process.platform !== 'win32') {
-    try {
-      fs.chmodSync(shPath, 0o755)
-    } catch {
-      // Ignore chmod error on non-POSIX filesystems
+    for (const p of [shPath, helperShPath]) {
+      try {
+        fs.chmodSync(p, 0o755)
+      } catch {
+        // Ignore chmod error on non-POSIX filesystems
+      }
     }
   }
 
