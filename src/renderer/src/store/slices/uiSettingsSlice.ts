@@ -9,7 +9,20 @@ function loadSettings(): WorkbenchSettings {
   try {
     const raw = localStorage.getItem('wb-settings-v1')
     if (raw) {
-      return { ...DEFAULT_WORKBENCH_SETTINGS, ...(JSON.parse(raw) as Partial<WorkbenchSettings>) }
+      const parsed = JSON.parse(raw) as Partial<WorkbenchSettings>
+      const migratedGridMode =
+        parsed.gridSnapMode ??
+        (typeof parsed.snapToGrid === 'boolean'
+          ? parsed.snapToGrid
+            ? 'live'
+            : 'off'
+          : DEFAULT_WORKBENCH_SETTINGS.gridSnapMode)
+      return {
+        ...DEFAULT_WORKBENCH_SETTINGS,
+        ...parsed,
+        gridSnapMode: migratedGridMode,
+        snapToGrid: migratedGridMode !== 'off'
+      }
     }
   } catch {
     // ignore

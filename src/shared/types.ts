@@ -172,6 +172,8 @@ export type EdgeStyle = 'bezier' | 'smoothstep'
 
 export type EdgePortMode = 'locked' | 'auto'
 
+export type GridSnapMode = 'off' | 'drop' | 'live'
+
 export interface WorkbenchSettings {
   // 外观与画布
   showDotGrid: boolean
@@ -179,6 +181,7 @@ export interface WorkbenchSettings {
   canvasDragMode: 'pan' | 'select'
   autoCollapseOnZoom: boolean
   snapToGrid: boolean
+  gridSnapMode: GridSnapMode
   gridSize: number
   smartGuides: boolean
   edgeStyle: EdgeStyle
@@ -223,6 +226,7 @@ export const DEFAULT_WORKBENCH_SETTINGS: WorkbenchSettings = {
   canvasDragMode: 'pan',
   autoCollapseOnZoom: true,
   snapToGrid: false,
+  gridSnapMode: 'drop',
   gridSize: 20,
   smartGuides: true,
   edgeStyle: 'bezier',

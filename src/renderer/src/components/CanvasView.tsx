@@ -17,7 +17,13 @@ import { CanvasAlignmentGuides } from './canvas/CanvasAlignmentGuides'
 import { CanvasFloatingToolbar } from './canvas/CanvasFloatingToolbar'
 import { CanvasContextMenu, type CanvasContextTarget } from './canvas/CanvasContextMenu'
 import { useCanvasShortcuts } from './canvas/useCanvasShortcuts'
-import { computeSmartGuides, type AlignmentGuide } from '@shared/alignmentGuides'
+import {
+  EMPTY_SNAP_LOCK,
+  applyDropGridSnap,
+  computeSmartGuides,
+  type AlignmentGuide,
+  type SmartSnapLockState
+} from '@shared/alignmentGuides'
 import { computeVisibleFitViewport } from '@shared/canvasLayout'
 import {
   useWorkbenchStore,
@@ -32,6 +38,9 @@ const nodeTypes: NodeTypes = {
 const edgeTypes: EdgeTypes = {
   semantic: SemanticEdge
 }
+
+const GUIDE_ATTACH_PX = 5
+const GUIDE_DETACH_PX = 9
 
 interface CanvasViewProps {
   onQuickFeed: () => Promise<void>
@@ -57,6 +66,10 @@ export function CanvasView({
   const setActiveEdgeId = useWorkbenchStore((s) => s.setActiveEdgeId)
 
   const wrapperRef = React.useRef<HTMLDivElement>(null)
+  const snapLockRef = React.useRef<{ nodeId: string | null; lock: SmartSnapLockState }>({
+    nodeId: null,
+    lock: EMPTY_SNAP_LOCK
+  })
   const [ctxMenu, setCtxMenu] = React.useState<CanvasContextTarget | null>(null)
   const [guides, setGuides] = React.useState<AlignmentGuide[]>([])
 
@@ -111,7 +124,7 @@ export function CanvasView({
     zoomTo
   })
 
-  // Intercept single-card drag to apply Figma-style smart alignment guides when enabled
+  // Intercept card drag for hysteresis smart alignment guides & snap-on-drop grid alignment
   const handleNodesChange = React.useCallback(
     (changes: NodeChange<WorkbenchNode>[]) => {
       const draggingPositions = changes.filter(
@@ -135,6 +148,10 @@ export function CanvasView({
               width: n.measured?.width ?? n.width ?? 260,
               height: n.measured?.height ?? n.height ?? 120
             }))
+          const prevLock =
+            snapLockRef.current.nodeId === dragChange.id
+              ? snapLockRef.current.lock
+              : EMPTY_SNAP_LOCK
           const snap = computeSmartGuides(
             {
               id: current.id,
@@ -144,8 +161,10 @@ export function CanvasView({
               height: h
             },
             others,
-            6
+            GUIDE_ATTACH_PX,
+            { detachThreshold: GUIDE_DETACH_PX, prevLock }
           )
+          snapLockRef.current = { nodeId: dragChange.id, lock: snap.lock }
           setGuides(snap.guides)
           const patched = changes.map((c) =>
             c === dragChange
@@ -157,15 +176,82 @@ export function CanvasView({
         }
       }
 
-      if (changes.some((c) => c.type === 'position' && c.dragging === false)) {
+      if (altPressed && (snapLockRef.current.nodeId !== null || guides.length > 0)) {
+        snapLockRef.current = { nodeId: null, lock: EMPTY_SNAP_LOCK }
         setGuides([])
+      }
+
+      const dropChanges = changes.filter(
+        (c): c is Extract<NodeChange<WorkbenchNode>, { type: 'position' }> =>
+          c.type === 'position' && c.dragging === false
+      )
+
+      if (dropChanges.length > 0) {
+        const allNodes = useWorkbenchStore.getState().nodes
+        const activeLockSnapshot = snapLockRef.current
+        snapLockRef.current = { nodeId: null, lock: EMPTY_SNAP_LOCK }
+        setGuides([])
+
+        if (!altPressed) {
+          const patched = changes.map((c) => {
+            if (c.type !== 'position' || c.dragging !== false) return c
+            const node = allNodes.find((n) => n.id === c.id)
+            const basePos = c.position ?? node?.position
+            if (!basePos) return c
+
+            const nodeLock =
+              activeLockSnapshot.nodeId === c.id ? activeLockSnapshot.lock : null
+            const protectedPos = {
+              x:
+                nodeLock?.x && Math.abs(basePos.x - nodeLock.x.snappedCoord) <= GUIDE_DETACH_PX
+                  ? nodeLock.x.snappedCoord
+                  : basePos.x,
+              y:
+                nodeLock?.y && Math.abs(basePos.y - nodeLock.y.snappedCoord) <= GUIDE_DETACH_PX
+                  ? nodeLock.y.snappedCoord
+                  : basePos.y
+            }
+
+            if (settings.gridSnapMode === 'drop') {
+              const effectiveLock: SmartSnapLockState = {
+                x:
+                  nodeLock?.x && Math.abs(basePos.x - nodeLock.x.snappedCoord) <= GUIDE_DETACH_PX
+                    ? nodeLock.x
+                    : null,
+                y:
+                  nodeLock?.y && Math.abs(basePos.y - nodeLock.y.snappedCoord) <= GUIDE_DETACH_PX
+                    ? nodeLock.y
+                    : null
+              }
+              return {
+                ...c,
+                position: applyDropGridSnap(protectedPos, settings.gridSize, effectiveLock)
+              }
+            }
+
+            if (protectedPos.x !== basePos.x || protectedPos.y !== basePos.y) {
+              return { ...c, position: protectedPos }
+            }
+            return c
+          })
+          onNodesChange(patched)
+          return
+        }
       } else if (draggingPositions.length === 0 && guides.length > 0) {
+        snapLockRef.current = { nodeId: null, lock: EMPTY_SNAP_LOCK }
         setGuides([])
       }
 
       onNodesChange(changes)
     },
-    [altPressed, guides.length, onNodesChange, settings.smartGuides]
+    [
+      altPressed,
+      guides.length,
+      onNodesChange,
+      settings.gridSize,
+      settings.gridSnapMode,
+      settings.smartGuides
+    ]
   )
 
   // Fly to searched node from Ctrl+K command palette (centered in unobscured visible strip)
@@ -281,7 +367,7 @@ export function CanvasView({
         onNodesChange={handleNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
-        snapToGrid={settings.snapToGrid && !altPressed}
+        snapToGrid={settings.gridSnapMode === 'live' && !altPressed}
         snapGrid={[settings.gridSize, settings.gridSize]}
         onPaneClick={() => {
           setActiveEdgeId(null)

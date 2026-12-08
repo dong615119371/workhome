@@ -8,6 +8,7 @@ import {
   type CopyPathMode,
   type EdgePortMode,
   type EdgeStyle,
+  type GridSnapMode,
   type ThemeMode
 } from '@shared/types'
 import { useWorkbenchStore } from '@/store/workbenchStore'
@@ -149,7 +150,7 @@ export function SettingsDialog(): React.JSX.Element {
 
                   <SettingRow
                     label="智能对齐参考线"
-                    desc="拖动卡片靠近其他卡片边/中线时自动轻吸附并显示参考线（按住 Alt 临时关闭）"
+                    desc="拖动靠近卡片边/中线自动轻吸附，带磁滞防松手抖偏（按住 Alt 临时关闭）"
                   >
                     <Toggle
                       checked={settings.smartGuides}
@@ -158,12 +159,17 @@ export function SettingsDialog(): React.JSX.Element {
                   </SettingRow>
 
                   <SettingRow
-                    label="对齐点阵网格"
-                    desc="开启后拖动卡片按点阵步长吸附落位（按住 Alt 临时微调）"
+                    label="点阵网格对齐"
+                    desc="「松手落格」拖动全程丝滑、松手瞬间轻落格；按住 Alt 可临时微调"
                   >
-                    <Toggle
-                      checked={settings.snapToGrid}
-                      onChange={(v) => updateSettings({ snapToGrid: v })}
+                    <Segmented<GridSnapMode>
+                      value={settings.gridSnapMode}
+                      onChange={(v) => updateSettings({ gridSnapMode: v, snapToGrid: v !== 'off' })}
+                      options={[
+                        { value: 'off', label: '关闭' },
+                        { value: 'drop', label: '松手落格' },
+                        { value: 'live', label: '实时吸附' }
+                      ]}
                     />
                   </SettingRow>
 

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { computeSmartGuides, type AlignmentBox } from '@shared/alignmentGuides'
+import {
+  applyDropGridSnap,
+  computeSmartGuides,
+  snapCoordToGrid,
+  type AlignmentBox
+} from '@shared/alignmentGuides'
 
 describe('computeSmartGuides', () => {
   it('snaps left edge and top edge within threshold and emits both guide lines', () => {
@@ -34,5 +39,57 @@ describe('computeSmartGuides', () => {
     expect(res.snappedX).toBe(420)
     expect(res.snappedY).toBe(340)
     expect(res.guides).toHaveLength(0)
+  })
+
+  it('holds alignment lock via hysteresis until drag exceeds detachThreshold', () => {
+    const others: AlignmentBox[] = [{ id: 'a', x: 100, y: 200, width: 200, height: 100 }]
+
+    // Frame 1: attach within 5px (x=104 -> locks to 100)
+    const frame1 = computeSmartGuides(
+      { id: 'b', x: 104, y: 360, width: 200, height: 100 },
+      others,
+      5,
+      { detachThreshold: 9 }
+    )
+    expect(frame1.snappedX).toBe(100)
+    expect(frame1.lock.x?.snappedCoord).toBe(100)
+
+    // Frame 2: micro-jitter to x=108 (>5px attach, <=9px detach) stays locked at 100
+    const frame2 = computeSmartGuides(
+      { id: 'b', x: 108, y: 360, width: 200, height: 100 },
+      others,
+      5,
+      { detachThreshold: 9, prevLock: frame1.lock }
+    )
+    expect(frame2.snappedX).toBe(100)
+    expect(frame2.lock.x?.snappedCoord).toBe(100)
+    expect(frame2.guides).toHaveLength(1)
+
+    // Frame 3: deliberate pull to x=110 (>9px detach) releases lock cleanly
+    const frame3 = computeSmartGuides(
+      { id: 'b', x: 110, y: 360, width: 200, height: 100 },
+      others,
+      5,
+      { detachThreshold: 9, prevLock: frame2.lock }
+    )
+    expect(frame3.snappedX).toBe(110)
+    expect(frame3.lock.x).toBeNull()
+    expect(frame3.guides).toHaveLength(0)
+  })
+
+  it('applyDropGridSnap rounds free axes to grid while preserving smart-guide-locked axes', () => {
+    expect(snapCoordToGrid(113, 20)).toBe(120)
+    expect(snapCoordToGrid(107, 20)).toBe(100)
+
+    // X is aligned to a neighbor card at x=107 (not on 20px grid); Y is free at 213 -> snaps to 220
+    const dropped = applyDropGridSnap(
+      { x: 107, y: 213 },
+      20,
+      {
+        x: { snappedCoord: 107, guidePos: 107, otherId: 'a' },
+        y: null
+      }
+    )
+    expect(dropped).toEqual({ x: 107, y: 220 })
   })
 })

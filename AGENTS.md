@@ -15,14 +15,14 @@
   - `types.ts` — JSON Canvas (`CanvasDoc`), CID helpers (`[A-Z](0..999)`), settings & feed templates
   - `compiler.ts` — adaptive Markdown compiler (pure trees -> indented outline; DAG/cycles -> Mermaid `flowchart LR` + Kahn layers + neighborhood)
   - `edgeRouter.ts` — pure edge router (port locking, port spreading, parallel separation, obstacle bypass)
-  - `alignmentGuides.ts` — smart guide snapping calculation
+  - `alignmentGuides.ts` — smart guide snapping with hysteresis detachment protection & snap-on-drop grid helpers
   - `canvasLayout.ts` — pure layered DAG/grid auto-layout, card size estimation, bounds, port inference, and visible-strip FitView math
   - `canvasMutation.ts` — strict non-destructive append-only canvas mutation engine & visual preset validators
 - `src/cli/` — standalone AI Agent CLI (`workhome`, bundled to `out/main/cli.js`):
   - `index.ts` — Node CLI entrypoint (piped stdin + exit code wiring)
-  - `commands.ts` — pure testable `runCli()` dispatcher (read/compile/create/duplicate/propose/card/edge + destructive verb guard)
+  - `commands.ts` — pure testable `runCli()` dispatcher (guide/read/compile/create/duplicate/propose/card/edge + destructive verb guard)
   - `argParser.ts` — zero-dependency argv parser
-  - `docs.ts` — `--help` collaboration protocol & machine-readable `schema` payload
+  - `docs.ts` — `--help`, `guide` one-shot Agent manual & machine-readable `schema` payload
 - `src/main/` — Electron main process:
   - `index.ts` — window creation, `<webview>` hardening, IPC handler wiring, workspace watcher lifecycle
   - `cliShim.ts` — generates session-scoped `<userData>/cli-bin/workhome(.cmd)` & `WorkHomeHelper(.cmd)` wrappers (`ELECTRON_RUN_AS_NODE=1`)
