@@ -24,7 +24,7 @@ import {
   saveWorkspaceTextFile,
   searchWorkspaceFiles,
   writeCompiledMarkdown
-} from './workspaceFs'
+} from './fs'
 
 interface AppPrefs {
   lastWorkspace?: string

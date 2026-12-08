@@ -1,0 +1,78 @@
+# Workhome Agent Guide
+
+## Environment & Commands
+
+- Stack: Electron + `electron-vite` + React 19 + `@xyflow/react` + Zustand 5 + `node-pty` + Vitest 3.
+- Aliases: `@shared/*` -> `src/shared/*` (all targets & Vitest); `@/*` -> `src/renderer/src/*` (renderer & Vitest).
+- Checks (run from repo root):
+  - `pnpm typecheck` — runs `tsconfig.node.json` and `tsconfig.web.json`
+  - `pnpm test` — runs `vitest run`
+  - `pnpm build` — builds `main`, `preload`, and `renderer` bundles
+
+## Directory Map
+
+- `src/shared/` — pure TypeScript (no DOM, Electron, or `fs`):
+  - `types.ts` — JSON Canvas (`CanvasDoc`), CID helpers (`[A-Z](0..999)`), settings & feed templates
+  - `compiler.ts` — adaptive Markdown compiler (pure trees -> indented outline; DAG/cycles -> Mermaid `flowchart LR` + Kahn layers + neighborhood)
+  - `edgeRouter.ts` — pure edge router (port locking, port spreading, parallel separation, obstacle bypass)
+  - `alignmentGuides.ts` — smart guide snapping calculation
+- `src/main/` — Electron main process:
+  - `index.ts` — window creation, `<webview>` hardening, IPC handler wiring
+  - `fs/` — workspace filesystem services:
+    - `pathGuard.ts` — `assertInsideWorkspace`, `atomicWriteFileSync`, filename sanitizers
+    - `starterCanvas.ts` — starter & empty `CanvasDoc` builders
+    - `canvasFiles.ts` — `.canvas` CRUD, duplicate/rename, compiled Markdown & snapshot rotation
+    - `workspaceFiles.ts` — workspace directory listing, bounded BFS search, text/image/binary read & file CRUD
+    - `gitService.ts` — `git status` summary & per-file/untracked diff
+    - `index.ts` — barrel re-export
+  - `ptyManager.ts` — `node-pty` ConPTY sessions & Windows process-tree cleanup
+  - `localPreviewServer.ts` — `127.0.0.1` workspace static preview HTTP server
+- `src/preload/index.ts` — `contextBridge` API exposed at `window.workbench`
+- `src/renderer/src/`:
+  - `App.tsx` — root shell, panel resize handles, global shortcuts, quick-feed orchestration
+  - `store/`:
+    - `workbenchStore.ts` — Zustand store combiner & public type/codec re-exports
+    - `types.ts` — slice & node/edge/tab TypeScript interfaces
+    - `canvasCodec.ts` — pure `.canvas` <-> ReactFlow converter & history snapshot cloner
+    - `slices/workspaceSlice.ts` — workspace lifecycle, canvas CRUD, debounced autosave
+    - `slices/canvasSlice.ts` — graph mutations, clipboard, undo/redo (50-step stack)
+    - `slices/dockSlice.ts` — right-dock multi-tab state
+    - `slices/uiSettingsSlice.ts` — theme, settings `localStorage` persistence, modals, toasts
+  - `components/`:
+    - `CanvasView.tsx` — ReactFlow host, smart-guide drag interception, focus/fitView effects
+    - `canvas/` — `CanvasContextMenu.tsx`, `CanvasFloatingToolbar.tsx`, `CanvasEdgeMarkers.tsx`, `CanvasAlignmentGuides.tsx`, `useCanvasShortcuts.ts`
+    - `CardNode.tsx`, `SemanticEdge.tsx` — custom node and routed edge components
+    - `WorkspaceSidebar.tsx`, `TerminalPane.tsx`, `SettingsDialog.tsx`, `CommandPalette.tsx`
+    - `right-dock/` — `RightDock.tsx`, `FileExplorerPane.tsx`, `FileViewerPane.tsx`, `BrowserPane.tsx`, `CompilePreviewPane.tsx`, `GitReviewPane.tsx`, `NewTabLauncher.tsx`
+  - `lib/ime.ts` — CJK IME composition guard
+- `tests/` — Vitest suites for `shared`, `canvasCodec`, and `src/main/fs`
+
+## Change-to-File Index
+
+| Task | Inspect & Edit |
+| --- | --- |
+| `.canvas` schema, CID format, node/edge serialization | `src/shared/types.ts`, `src/renderer/src/store/canvasCodec.ts`, `src/main/fs/canvasFiles.ts` |
+| Graph edits, undo/redo, copy/paste, card/edge mutations | `src/renderer/src/store/slices/canvasSlice.ts`, `src/renderer/src/components/CardNode.tsx`, `SemanticEdge.tsx` |
+| Canvas right-click menu, bottom toolbar, shortcuts, arrow markers | `src/renderer/src/components/canvas/*`, `src/renderer/src/components/CanvasView.tsx` |
+| Edge routing or smart alignment guides | `src/shared/edgeRouter.ts`, `src/shared/alignmentGuides.ts`, `SemanticEdge.tsx`, `CanvasView.tsx` |
+| Markdown compilation or quick-feed templates | `src/shared/compiler.ts`, `src/shared/types.ts`, `src/renderer/src/App.tsx`, `src/renderer/src/components/right-dock/CompilePreviewPane.tsx` |
+| Workspace files, search, Git diff, IPC channels | `src/main/fs/*`, `src/main/index.ts`, `src/preload/index.ts` |
+| Right dock tabs, built-in browser, file viewer, terminal | `src/renderer/src/store/slices/dockSlice.ts`, `src/renderer/src/components/right-dock/*`, `TerminalPane.tsx`, `src/main/ptyManager.ts` |
+| Layout, CSS tokens, themes, persisted settings | `src/renderer/src/App.tsx`, `src/renderer/src/index.css`, `src/renderer/src/store/slices/uiSettingsSlice.ts`, `SettingsDialog.tsx` |
+
+## Invariants
+
+1. **Keep pure modules pure**: do not import DOM, Electron, or `fs` into `src/shared/*` or `src/renderer/src/store/canvasCodec.ts`.
+2. **Never emit visual metadata into Markdown**: card coordinates, colors, collapse flags, and edge colors/stroke patterns stay in `x-wb` and ReactFlow state; `src/shared/compiler.ts` outputs only semantic IDs, titles, bodies, and edge labels.
+3. **Enforce workspace path boundary**: pass every main-process filesystem target through `assertInsideWorkspace()` (`src/main/fs/pathGuard.ts`). Never allow trashing the workspace root.
+4. **Delete via Recycle Bin only**: delete user files and canvases through IPC `fs:trashPath` (`shell.trashItem`). When deleting the active canvas, call `cancelPendingSave()` and set `activeCanvasPath: null` before trashing so debounced autosave cannot write the file back.
+5. **Write atomically**: persist `.canvas`, compiled Markdown, and edited workspace files via `atomicWriteFileSync()` (temp file + `fs.renameSync`).
+6. **Guard CJK IME input**: check `isImeEvent(e, composingRef.current)` (`src/renderer/src/lib/ime.ts`) on `Enter` / `Escape` handlers inside card/edge/dialog text inputs.
+7. **Keep `<webview>` hardened**: preserve `nodeIntegration: false`, `contextIsolation: true`, `sandbox: true`, and `http(s)`-only URL checks in `src/main/index.ts`.
+8. **Scope boundaries**: keep `src/shared/edgeRouter.ts` and `src/shared/compiler.ts` zero-dependency; leave gitignored `misc/` untouched unless explicitly asked.
+
+## Completion Criteria
+
+- Run `pnpm typecheck` and `pnpm test`; both exit 0 with zero failing tests.
+- Run `pnpm build` after changes touching build config, `src/main/`, `src/preload/`, or cross-module imports; exits 0.
+- Do not launch Electron GUI windows during automated verification.

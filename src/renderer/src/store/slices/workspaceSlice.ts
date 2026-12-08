@@ -1,0 +1,260 @@
+import { flowToRawDoc, rawDocToFlow } from '../canvasCodec'
+import { makeTabId } from './dockSlice'
+import type {
+  RightTab,
+  SaveController,
+  WorkbenchSliceCreator,
+  WorkspaceSlice
+} from '../types'
+
+function samePath(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false
+  return a.replace(/\//g, '\\').toLowerCase() === b.replace(/\//g, '\\').toLowerCase()
+}
+
+export function createWorkspaceSlice(
+  saveCtrl: SaveController
+): WorkbenchSliceCreator<WorkspaceSlice> {
+  return (set, get) => ({
+    workspaceFolder: '',
+    canvases: [],
+    activeCanvasPath: null,
+    activeCanvasName: '',
+    saveState: 'saved',
+
+    initWorkspace: async () => {
+      const info = await window.workbench.initDefaultWorkspace()
+      set({
+        workspaceFolder: info.folderPath,
+        canvases: info.canvases
+      })
+      if (info.canvases.length > 0) {
+        await get().openCanvas(info.canvases[0].fullPath, { skipSaveCurrent: true })
+      } else {
+        await get().createCanvas('未命名画布')
+      }
+    },
+
+    selectWorkspaceFolder: async () => {
+      await get().flushSaveNow()
+      const info = await window.workbench.selectWorkspaceFolder()
+      if (!info) return
+      set((prev) => {
+        // Close stale file-view tabs belonging to the previous workspace
+        const keptTabs = prev.rightTabs.filter((t) => t.type !== 'file-view')
+        const finalTabs: RightTab[] =
+          keptTabs.length > 0
+            ? keptTabs
+            : [{ id: makeTabId('newtab'), type: 'newtab', title: '新标签页' }]
+        const activeStillExists = finalTabs.some((t) => t.id === prev.activeRightTabId)
+        return {
+          workspaceFolder: info.folderPath,
+          canvases: info.canvases,
+          activeCanvasPath: null,
+          activeCanvasName: '',
+          nodes: [],
+          edges: [],
+          nextCid: 1,
+          past: [],
+          future: [],
+          activeEdgeId: null,
+          rightTabs: finalTabs,
+          activeRightTabId: activeStillExists ? prev.activeRightTabId : finalTabs[0].id
+        }
+      })
+      if (info.canvases.length > 0) {
+        await get().openCanvas(info.canvases[0].fullPath, { skipSaveCurrent: true })
+      } else {
+        await get().createCanvas('未命名画布')
+      }
+      get().showToast(`已切换工作区：${info.folderPath}`)
+    },
+
+    refreshCanvases: async () => {
+      await get().syncAfterFileSystemMutation()
+    },
+
+    syncAfterFileSystemMutation: async (removedOrMovedPath?: string) => {
+      const folder = get().workspaceFolder
+      if (!folder) return
+
+      const currentPath = get().activeCanvasPath
+      const affectedCurrent = Boolean(
+        removedOrMovedPath && currentPath && samePath(currentPath, removedOrMovedPath)
+      )
+      if (affectedCurrent) {
+        saveCtrl.cancelPendingSave()
+      }
+
+      const info = await window.workbench.listCanvases(folder)
+      set({ canvases: info.canvases })
+
+      const stillExists =
+        currentPath && info.canvases.some((c) => samePath(c.fullPath, currentPath))
+
+      if (!stillExists) {
+        // Never write back a deleted canvas
+        saveCtrl.cancelPendingSave()
+        set({ activeCanvasPath: null })
+        if (info.canvases.length > 0) {
+          await get().openCanvas(info.canvases[0].fullPath, { skipSaveCurrent: true })
+        } else {
+          await get().createCanvas('未命名画布')
+        }
+      }
+    },
+
+    openCanvas: async (filePath: string, opts?: { skipSaveCurrent?: boolean }) => {
+      const curPath = get().activeCanvasPath
+      if (!opts?.skipSaveCurrent && curPath && !samePath(curPath, filePath)) {
+        await get().flushSaveNow()
+      }
+      const doc = await window.workbench.readCanvas(filePath)
+      const { nodes, edges, nextCid } = rawDocToFlow(doc)
+      const summary = get().canvases.find((c) => samePath(c.fullPath, filePath))
+      const fallbackName = filePath.split(/[\\/]/).pop()?.replace(/\.canvas$/i, '') ?? '画布'
+      set({
+        activeCanvasPath: filePath,
+        activeCanvasName: summary?.name ?? fallbackName,
+        nodes,
+        edges,
+        nextCid,
+        past: [],
+        future: [],
+        activeEdgeId: null,
+        editingBodyNodeId: null,
+        saveState: 'saved'
+      })
+    },
+
+    createCanvas: async (name: string) => {
+      const folder = get().workspaceFolder
+      if (!folder) return
+      await get().flushSaveNow()
+      const { summary, doc } = await window.workbench.createCanvas(folder, name)
+      const { nodes, edges, nextCid } = rawDocToFlow(doc)
+      const info = await window.workbench.listCanvases(folder)
+      set({
+        canvases: info.canvases,
+        activeCanvasPath: summary.fullPath,
+        activeCanvasName: summary.name,
+        nodes,
+        edges,
+        nextCid,
+        past: [],
+        future: [],
+        activeEdgeId: null,
+        editingBodyNodeId: null,
+        saveState: 'saved'
+      })
+      get().showToast(`已新建画布「${summary.name}」`)
+    },
+
+    renameCanvas: async (filePath: string, newName: string) => {
+      try {
+        await get().flushSaveNow()
+        const updated = await window.workbench.renameCanvas(filePath, newName)
+        const folder = get().workspaceFolder
+        const info = await window.workbench.listCanvases(folder)
+        set((s) => ({
+          canvases: info.canvases,
+          activeCanvasPath: s.activeCanvasPath === filePath ? updated.fullPath : s.activeCanvasPath,
+          activeCanvasName: s.activeCanvasPath === filePath ? updated.name : s.activeCanvasName
+        }))
+      } catch (err) {
+        get().showToast(err instanceof Error ? err.message : '重命名失败')
+      }
+    },
+
+    duplicateCanvas: async (filePath: string) => {
+      try {
+        await get().flushSaveNow()
+        const { summary, doc } = await window.workbench.duplicateCanvas(filePath)
+        const { nodes, edges, nextCid } = rawDocToFlow(doc)
+        const info = await window.workbench.listCanvases(get().workspaceFolder)
+        set({
+          canvases: info.canvases,
+          activeCanvasPath: summary.fullPath,
+          activeCanvasName: summary.name,
+          nodes,
+          edges,
+          nextCid,
+          past: [],
+          future: [],
+          activeEdgeId: null,
+          editingBodyNodeId: null,
+          saveState: 'saved'
+        })
+        get().showToast(`已创建副本「${summary.name}」`)
+      } catch (err) {
+        get().showToast(err instanceof Error ? err.message : '复制画布失败')
+      }
+    },
+
+    deleteCanvas: async (filePath: string) => {
+      try {
+        const list = get().canvases
+        if (list.length <= 1) {
+          get().showToast('至少需要保留一张画布，无法全部删除')
+          return
+        }
+
+        const isCurrent = samePath(get().activeCanvasPath, filePath)
+        if (isCurrent) {
+          // Cancel any pending autosave and detach activeCanvasPath BEFORE trashing,
+          // so openCanvas() / timers can NEVER write the deleted file back to disk.
+          saveCtrl.cancelPendingSave()
+          set({ activeCanvasPath: null })
+        } else {
+          await get().flushSaveNow()
+        }
+
+        const targetSummary = list.find((c) => samePath(c.fullPath, filePath))
+        await window.workbench.trashPath(filePath)
+        get().closeFileTabsUnderPath(filePath)
+
+        const info = await window.workbench.listCanvases(get().workspaceFolder)
+        set({ canvases: info.canvases })
+
+        if (isCurrent) {
+          if (info.canvases.length > 0) {
+            await get().openCanvas(info.canvases[0].fullPath, { skipSaveCurrent: true })
+          } else {
+            await get().createCanvas('未命名画布')
+          }
+        }
+        get().showToast(`已将「${targetSummary?.name ?? '画布'}」移至回收站`)
+      } catch (err) {
+        // Re-sync in case delete failed after detaching activeCanvasPath
+        await get().syncAfterFileSystemMutation()
+        get().showToast(err instanceof Error ? err.message : '删除画布失败')
+      }
+    },
+
+    getCurrentRawDoc: () => {
+      const s = get()
+      return flowToRawDoc(s.nodes, s.edges, s.nextCid)
+    },
+
+    flushSaveNow: async () => {
+      saveCtrl.cancelPendingSave()
+      const s = get()
+      if (!s.activeCanvasPath) return
+      set({ saveState: 'saving' })
+      try {
+        const doc = flowToRawDoc(s.nodes, s.edges, s.nextCid)
+        await window.workbench.saveCanvas(s.activeCanvasPath, doc)
+        set((prev) => ({
+          saveState: 'saved',
+          canvases: prev.canvases.map((c) =>
+            c.fullPath === prev.activeCanvasPath
+              ? { ...c, nodeCount: prev.nodes.length, updatedAt: Date.now() }
+              : c
+          )
+        }))
+      } catch {
+        set({ saveState: 'dirty' })
+      }
+    }
+  })
+}

@@ -1,0 +1,249 @@
+import fs from 'fs'
+import path from 'path'
+import type {
+  CanvasDoc,
+  CanvasFileSummary,
+  CompiledSnapshotItem,
+  CompiledWriteResult,
+  WorkspaceInfo
+} from '@shared/types'
+import {
+  assertInsideWorkspace,
+  atomicWriteFileSync,
+  sanitizeCanvasBaseName
+} from './pathGuard'
+import { createEmptyCanvasDoc, createStarterCanvasDoc } from './starterCanvas'
+
+export function ensureWorkspaceReady(folderPath: string, seedIfEmpty = false): WorkspaceInfo {
+  fs.mkdirSync(folderPath, { recursive: true })
+  const entries = fs.readdirSync(folderPath, { withFileTypes: true })
+  const canvasFiles = entries.filter((e) => e.isFile() && e.name.toLowerCase().endsWith('.canvas'))
+
+  if (seedIfEmpty && canvasFiles.length === 0) {
+    const starterPath = path.join(folderPath, '灵感起步.canvas')
+    atomicWriteFileSync(starterPath, JSON.stringify(createStarterCanvasDoc(), null, 2))
+  }
+
+  return listWorkspaceCanvases(folderPath)
+}
+
+export function listWorkspaceCanvases(folderPath: string): WorkspaceInfo {
+  fs.mkdirSync(folderPath, { recursive: true })
+  const entries = fs.readdirSync(folderPath, { withFileTypes: true })
+  const canvases: CanvasFileSummary[] = []
+
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.canvas')) continue
+    const fullPath = path.join(folderPath, entry.name)
+    try {
+      const stat = fs.statSync(fullPath)
+      let nodeCount = 0
+      try {
+        const raw = JSON.parse(fs.readFileSync(fullPath, 'utf8')) as Partial<CanvasDoc>
+        nodeCount = Array.isArray(raw.nodes)
+          ? raw.nodes.filter((n) => n?.type !== 'group').length
+          : 0
+      } catch {
+        nodeCount = 0
+      }
+      canvases.push({
+        name: entry.name.replace(/\.canvas$/i, ''),
+        fileName: entry.name,
+        fullPath,
+        updatedAt: stat.mtimeMs,
+        nodeCount
+      })
+    } catch {
+      // Skip unreadable entries
+    }
+  }
+
+  canvases.sort((a, b) => b.updatedAt - a.updatedAt || a.name.localeCompare(b.name, 'zh-CN'))
+  return { folderPath, canvases }
+}
+
+export function readCanvasFile(filePath: string, workspaceFolder?: string): CanvasDoc {
+  const safePath = workspaceFolder ? assertInsideWorkspace(workspaceFolder, filePath) : filePath
+  if (!safePath.toLowerCase().endsWith('.canvas')) {
+    throw new Error('仅支持读取 .canvas 文件')
+  }
+  const raw = fs.readFileSync(safePath, 'utf8')
+  const parsed = JSON.parse(raw) as Partial<CanvasDoc>
+  return {
+    nodes: Array.isArray(parsed.nodes) ? parsed.nodes : [],
+    edges: Array.isArray(parsed.edges) ? parsed.edges : [],
+    'x-wb': parsed['x-wb']
+  }
+}
+
+export function saveCanvasFile(
+  filePath: string,
+  doc: CanvasDoc,
+  workspaceFolder?: string
+): void {
+  const safePath = workspaceFolder ? assertInsideWorkspace(workspaceFolder, filePath) : filePath
+  if (!safePath.toLowerCase().endsWith('.canvas')) {
+    throw new Error('仅支持保存 .canvas 文件')
+  }
+  atomicWriteFileSync(safePath, JSON.stringify(doc, null, 2))
+}
+
+export function createCanvasInWorkspace(
+  folderPath: string,
+  desiredName: string
+): { summary: CanvasFileSummary; doc: CanvasDoc } {
+  fs.mkdirSync(folderPath, { recursive: true })
+  const base = sanitizeCanvasBaseName(desiredName)
+  let candidate = `${base}.canvas`
+  let suffix = 2
+  while (fs.existsSync(path.join(folderPath, candidate))) {
+    candidate = `${base}-${suffix}.canvas`
+    suffix += 1
+  }
+  const fullPath = path.join(folderPath, candidate)
+  const doc = createEmptyCanvasDoc()
+  saveCanvasFile(fullPath, doc)
+  const stat = fs.statSync(fullPath)
+  return {
+    summary: {
+      name: candidate.replace(/\.canvas$/i, ''),
+      fileName: candidate,
+      fullPath,
+      updatedAt: stat.mtimeMs,
+      nodeCount: 0
+    },
+    doc
+  }
+}
+
+export function renameCanvasFile(
+  oldPath: string,
+  newName: string,
+  workspaceFolder?: string
+): CanvasFileSummary {
+  const safeOldPath = workspaceFolder ? assertInsideWorkspace(workspaceFolder, oldPath) : oldPath
+  if (!safeOldPath.toLowerCase().endsWith('.canvas')) {
+    throw new Error('仅支持重命名 .canvas 文件')
+  }
+  const dir = path.dirname(safeOldPath)
+  const base = sanitizeCanvasBaseName(newName)
+  const targetName = `${base}.canvas`
+  const targetPath = workspaceFolder
+    ? assertInsideWorkspace(workspaceFolder, path.join(dir, targetName))
+    : path.join(dir, targetName)
+
+  if (path.resolve(safeOldPath).toLowerCase() !== path.resolve(targetPath).toLowerCase()) {
+    if (fs.existsSync(targetPath)) {
+      throw new Error(`同名画布「${targetName}」已存在`)
+    }
+    fs.renameSync(safeOldPath, targetPath)
+  }
+
+  const stat = fs.statSync(targetPath)
+  const doc = readCanvasFile(targetPath, workspaceFolder)
+  return {
+    name: targetName.replace(/\.canvas$/i, ''),
+    fileName: targetName,
+    fullPath: targetPath,
+    updatedAt: stat.mtimeMs,
+    nodeCount: doc.nodes.filter((n) => n.type !== 'group').length
+  }
+}
+
+export function duplicateCanvasFile(
+  sourcePath: string,
+  workspaceFolder: string
+): { summary: CanvasFileSummary; doc: CanvasDoc } {
+  const safeSrc = assertInsideWorkspace(workspaceFolder, sourcePath)
+  if (!safeSrc.toLowerCase().endsWith('.canvas')) {
+    throw new Error('仅支持复制 .canvas 文件')
+  }
+  const dir = path.dirname(safeSrc)
+  const baseName = path.basename(safeSrc, path.extname(safeSrc))
+  let candidate = `${baseName}-副本.canvas`
+  let suffix = 2
+  while (fs.existsSync(path.join(dir, candidate))) {
+    candidate = `${baseName}-副本${suffix}.canvas`
+    suffix += 1
+  }
+  const targetPath = assertInsideWorkspace(workspaceFolder, path.join(dir, candidate))
+  const doc = readCanvasFile(safeSrc, workspaceFolder)
+  saveCanvasFile(targetPath, doc, workspaceFolder)
+  const stat = fs.statSync(targetPath)
+  return {
+    summary: {
+      name: candidate.replace(/\.canvas$/i, ''),
+      fileName: candidate,
+      fullPath: targetPath,
+      updatedAt: stat.mtimeMs,
+      nodeCount: doc.nodes.filter((n) => n.type !== 'group').length
+    },
+    doc
+  }
+}
+
+export function writeCompiledMarkdown(
+  workspaceFolder: string,
+  canvasName: string,
+  markdown: string
+): CompiledWriteResult {
+  const outDir = path.join(workspaceFolder, '.workbench', 'out')
+  const historyDir = path.join(outDir, 'history')
+  fs.mkdirSync(historyDir, { recursive: true })
+
+  // Ensure UTF-8 without BOM and LF newlines
+  const normalized = markdown.replace(/\r\n/g, '\n')
+  const latestPath = path.join(outDir, 'latest.md')
+  atomicWriteFileSync(latestPath, normalized)
+
+  const now = new Date()
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+  const safeCanvas = sanitizeCanvasBaseName(canvasName)
+  const snapshotPath = path.join(historyDir, `${stamp}_${safeCanvas}.md`)
+  atomicWriteFileSync(snapshotPath, normalized)
+
+  // Keep at most 20 history snapshots
+  try {
+    const snapshots = fs
+      .readdirSync(historyDir)
+      .filter((f) => f.endsWith('.md'))
+      .sort()
+    if (snapshots.length > 20) {
+      for (const old of snapshots.slice(0, snapshots.length - 20)) {
+        fs.unlinkSync(path.join(historyDir, old))
+      }
+    }
+  } catch {
+    // Non-fatal cleanup error
+  }
+
+  const latestRelPath = path.relative(workspaceFolder, latestPath).replace(/\\/g, '/')
+  return {
+    latestPath,
+    latestRelPath,
+    snapshotPath
+  }
+}
+
+export function listCompiledSnapshots(workspaceFolder: string): CompiledSnapshotItem[] {
+  const historyDir = path.join(workspaceFolder, '.workbench', 'out', 'history')
+  if (!fs.existsSync(historyDir)) return []
+  try {
+    return fs
+      .readdirSync(historyDir, { withFileTypes: true })
+      .filter((e) => e.isFile() && e.name.endsWith('.md'))
+      .map((e) => {
+        const fullPath = path.join(historyDir, e.name)
+        const stat = fs.statSync(fullPath)
+        return {
+          fileName: e.name,
+          fullPath,
+          updatedAt: stat.mtimeMs
+        }
+      })
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+  } catch {
+    return []
+  }
+}
