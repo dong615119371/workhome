@@ -32,52 +32,33 @@ interface TerminalPaneProps {
   onShellChange?: (shellName: string) => void
 }
 
+// Crisp deep-black native terminal palette (Windows Terminal Campbell-aligned, zero gray haze)
 const TERMINAL_THEME_PAPER: ITheme = {
-  background: '#1b1a18',
-  foreground: '#e8e3d9',
-  cursor: '#e8e3d9',
-  cursorAccent: '#1b1a18',
-  selectionBackground: '#4b453b',
-  black: '#282622',
-  red: '#d46b5c',
-  green: '#84ad78',
-  yellow: '#d8a657',
-  blue: '#7b9ec2',
-  magenta: '#b88ab4',
-  cyan: '#72aba0',
-  white: '#ddd7cb',
-  brightBlack: '#6b655c',
-  brightRed: '#e58374',
-  brightGreen: '#9cc490',
-  brightYellow: '#e8bc74',
-  brightBlue: '#95b6d8',
-  brightMagenta: '#cfa4cb',
-  brightCyan: '#8cc2b7',
-  brightWhite: '#f6f2ea'
+  background: '#0c0c0c',
+  foreground: '#f2f2f2',
+  cursor: '#ffffff',
+  cursorAccent: '#0c0c0c',
+  selectionBackground: '#264f78',
+  black: '#0c0c0c',
+  red: '#c50f1f',
+  green: '#13a10e',
+  yellow: '#c19c00',
+  blue: '#2472c8',
+  magenta: '#881798',
+  cyan: '#3a96dd',
+  white: '#cccccc',
+  brightBlack: '#767676',
+  brightRed: '#e74856',
+  brightGreen: '#16c60c',
+  brightYellow: '#f9f1a5',
+  brightBlue: '#3b8eea',
+  brightMagenta: '#b4009e',
+  brightCyan: '#61d6d6',
+  brightWhite: '#f2f2f2'
 }
 
 const TERMINAL_THEME_GRAPHITE: ITheme = {
-  background: '#121315',
-  foreground: '#e2e5ea',
-  cursor: '#e2e5ea',
-  cursorAccent: '#121315',
-  selectionBackground: '#353a44',
-  black: '#1f2126',
-  red: '#df6c62',
-  green: '#7db683',
-  yellow: '#ddb065',
-  blue: '#79a4d6',
-  magenta: '#bc8fd1',
-  cyan: '#6eb5b5',
-  white: '#d4d8e0',
-  brightBlack: '#5f6572',
-  brightRed: '#ef867c',
-  brightGreen: '#95cb9b',
-  brightYellow: '#ebc47f',
-  brightBlue: '#94b9e6',
-  brightMagenta: '#cfa7e2',
-  brightCyan: '#89cbcb',
-  brightWhite: '#f2f4f8'
+  ...TERMINAL_THEME_PAPER
 }
 
 export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPaneProps>(
@@ -421,7 +402,7 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
     }
 
     return (
-      <section className="flex h-full w-full flex-col bg-[var(--bg-terminal)] text-[#e8e3d9]">
+      <section className="flex h-full w-full flex-col bg-[var(--bg-terminal)] text-[#f2f2f2]">
         <ContextMenu.Root>
           <ContextMenu.Trigger asChild>
             <div
