@@ -1,0 +1,63 @@
+Workhome Attribution & Non-Resale License
+=========================================
+
+Copyright (c) 2026 dong615119371
+Project Repository: https://github.com/dong615119371/workhome
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to use, copy,
+modify, merge, and build derivative works from the Software, subject to the
+following conditions:
+
+1. Mandatory Attribution
+   If you use the Software as a base for a new work, incorporate portions of its
+   source code, or build upon its architecture, technical design, or core
+   interaction workflows, you MUST retain this copyright notice and clearly
+   credit the original author ("dong615119371") and project ("Workhome",
+   https://github.com/dong615119371/workhome) in your project documentation
+   (such as README, LICENSE, or NOTICE) and, where applicable, in your
+   application's About / Credits section.
+
+2. No Direct Commercial Redistribution of the Unmodified Software
+   You may NOT commercially distribute, sell, sublicense, or offer the
+   unmodified Software (whether in source or compiled binary form) as a
+   standalone commercial product or paid repackaging.
+
+3. Commercial Use of Modified or Derivative Works Permitted
+   Commercial use and distribution ARE permitted once you have modified,
+   extended, adapted, or wrapped the Software into a distinct derivative work,
+   provided that you comply with the Mandatory Attribution requirement in
+   Section 1 and include a copy of this license notice with your distribution.
+
+4. Personal, Educational, and Internal Use
+   Unmodified copies of the Software may be freely used and shared for
+   personal, educational, research, or internal workflow purposes without fee,
+   provided this copyright and license notice remains intact.
+
+5. Disclaimer of Warranty
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+-------------------------------------------------------------------------------
+中文说明（与上述英文条款一致，如有表述差异以英文原文为准）
+-------------------------------------------------------------------------------
+
+版权所有 (c) 2026 dong615119371
+项目地址：https://github.com/dong615119371/workhome
+
+1. 必须署名：基于本软件进行二次开发、复用其源码，或借鉴其技术实现与核心设计思路
+   时，必须在项目文档（README / LICENSE / NOTICE 等）或软件「关于/致谢」界面中
+   明确署名原作者（dong615119371）及原项目（Workhome，附仓库链接）。
+2. 禁止原样直接商用分发：不得直接拿未经修改的本软件（源码或编译产物）进行收费
+   售卖或商业分发。
+3. 修改或二次开发后允许商用：只要对本软件做了修改、二次开发或重新封装（即便只是
+   套壳/定制形态），在遵守第 1 条署名要求的前提下，均允许用于商业用途与商业分发。
+4. 个人与内部使用免费：个人使用、学习研究、非商业分享及团队内部办公使用完全免费，
+   保留本版权声明即可。
+5. 免责声明：本软件按「现状」提供，不附带任何明示或暗示的担保，作者不对使用本软
+   件产生的任何直接或间接损失承担责任。

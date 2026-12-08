@@ -2,7 +2,9 @@
   "name": "workhome",
   "version": "0.3.0",
   "private": true,
-  "description": "Workhome — 无限画布与多标签内置终端工作台",
+  "description": "Workhome — 面向人机双向思维协作的无限画布与终端工作台",
+  "author": "dong615119371",
+  "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
     "url": "https://github.com/dong615119371/workhome.git"
@@ -13,7 +15,9 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "package:dir": "pnpm build && electron-builder --win --x64 --dir",
+    "package:win": "pnpm build && electron-builder --win zip --x64"
   },
   "dependencies": {
     "@radix-ui/react-context-menu": "^2.4.3",
@@ -34,7 +38,6 @@
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "react-markdown": "^10.1.0",
-    "react-resizable-panels": "^2.1.9",
     "tailwind-merge": "^3.3.0",
     "zustand": "^5.0.5"
   },
@@ -45,6 +48,7 @@
     "@types/react-dom": "^19.1.4",
     "@vitejs/plugin-react": "^4.5.0",
     "electron": "40.10.2",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^3.1.0",
     "tailwindcss": "^4.2.2",
     "typescript": "^5.8.3",

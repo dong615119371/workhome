@@ -8,6 +8,7 @@
   - `pnpm typecheck` — runs `tsconfig.node.json` and `tsconfig.web.json`
   - `pnpm test` — runs `vitest run`
   - `pnpm build` — builds `main`, `preload`, and `renderer` bundles
+  - `pnpm package:win` — builds and packages Windows x64 portable `.zip` into `release/` via `electron-builder.yml`
 
 ## Directory Map
 
@@ -58,6 +59,8 @@
     - `right-dock/` — `RightDock.tsx`, `FileExplorerPane.tsx`, `FileViewerPane.tsx`, `BrowserPane.tsx`, `CompilePreviewPane.tsx`, `GitReviewPane.tsx`, `NewTabLauncher.tsx`
   - `lib/ime.ts` — CJK IME composition guard
 - `tests/` — Vitest suites for `shared`, `canvasCodec`, `src/main/fs`, `canvasMutation`, `src/cli`, and `updater`
+- `build/portable/` & `electron-builder.yml` — Windows x64 portable `.zip` packaging config, root `workhome.cmd` / `WorkHomeHelper.cmd` wrappers, and portable quickstart (`使用说明.txt`)
+- `README.md`, `README.en.md`, `LICENSE`, `CHANGELOG.md` — bilingual project documentation, custom attribution/non-resale license, and release changelog
 
 ## Change-to-File Index
 
@@ -74,6 +77,7 @@
 | Right dock tabs, built-in browser, file viewer, terminal | `src/renderer/src/store/slices/dockSlice.ts`, `src/renderer/src/components/right-dock/*`, `TerminalPane.tsx`, `src/main/ptyManager.ts` |
 | Layout, CSS tokens, themes, persisted settings | `src/renderer/src/App.tsx`, `src/renderer/src/index.css`, `src/renderer/src/store/slices/uiSettingsSlice.ts`, `SettingsDialog.tsx` |
 | App version display & GitHub Releases in-app updater | `package.json`, `src/shared/updater.ts`, `src/main/updaterService.ts`, `src/main/index.ts`, `src/preload/index.ts`, `SettingsDialog.tsx`, `WorkspaceSidebar.tsx` |
+| Windows portable `.zip` packaging & bundled CLI shims | `electron-builder.yml`, `build/portable/*`, `src/main/cliShim.ts`, `package.json` |
 
 ## Invariants
 

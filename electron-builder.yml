@@ -1,0 +1,42 @@
+appId: com.dong615119371.workhome
+productName: Workhome
+copyright: Copyright © 2026 dong615119371
+directories:
+  output: release
+  buildResources: resources
+asar: true
+npmRebuild: false
+nodeGypRebuild: false
+files:
+  - out/**
+  - resources/icon.ico
+  - resources/icon.png
+  - package.json
+  - node_modules/node-pty/**
+  - "!node_modules/node-pty/src/**"
+  - "!node_modules/node-pty/third_party/**"
+  - "!node_modules/node-pty/prebuilds/darwin-*/**"
+  - "!node_modules/node-pty/prebuilds/linux-*/**"
+  - "!node_modules/node-pty/**/*.pdb"
+asarUnpack:
+  - node_modules/node-pty/**
+  - out/main/cli.js
+  - out/main/chunks/**
+  - resources/icon.ico
+  - resources/icon.png
+extraFiles:
+  - from: build/portable/workhome.cmd
+    to: workhome.cmd
+  - from: build/portable/WorkHomeHelper.cmd
+    to: WorkHomeHelper.cmd
+  - from: build/portable/使用说明.txt
+    to: 使用说明.txt
+  - from: LICENSE
+    to: LICENSE.txt
+win:
+  icon: resources/icon.ico
+  target:
+    - target: zip
+      arch:
+        - x64
+  artifactName: "${productName}-${version}-win-${arch}-portable.${ext}"

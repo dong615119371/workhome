@@ -1,11 +1,22 @@
 import fs from 'fs'
 import path from 'path'
 
+function toUnpackedAsarPath(filePath: string): string {
+  return filePath.replace(/app\.asar([\\/])/i, 'app.asar.unpacked$1')
+}
+
 export function resolveCliBundlePath(appPath: string): string | null {
-  const candidates = [
+  const rawCandidates = [
     path.join(__dirname, 'cli.js'),
     path.join(appPath, 'out', 'main', 'cli.js')
   ]
+  const candidates: string[] = []
+  for (const raw of rawCandidates) {
+    const unpacked = toUnpackedAsarPath(raw)
+    if (unpacked !== raw) candidates.push(unpacked)
+  }
+  candidates.push(...rawCandidates)
+
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) return path.resolve(candidate)
   }

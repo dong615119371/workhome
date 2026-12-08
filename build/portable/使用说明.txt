@@ -1,0 +1,17 @@
+Workhome（工作屋）Windows 便携版使用说明
+========================================
+
+1. 启动桌面客户端
+   直接双击本目录中的 Workhome.exe 即可使用，无需安装，也不依赖系统 Node.js。
+   建议将整个解压目录放在固定路径（如 D:\Apps\Workhome），方便后续应用内一键更新。
+
+2. 让 AI Agent 读写画布（无需配置环境）
+   - 在 Workhome 内置终端中：直接运行 `workhome guide` 或 `WorkHomeHelper`，命令已自动注入当前终端会话。
+   - 在外部终端 / 外部 AI Agent 中：让 Agent 调用本目录中的 `WorkHomeHelper.cmd`（查看完整用法与当前工作区）或 `workhome.cmd <子命令>`。
+   - CLI 严格遵循非破坏性原则：仅允许读取、编译、新建画布或在右侧空白区追加新卡片与连线，不会修改或删除已有卡片。
+
+3. 数据与更新
+   - 画布以明文 JSON Canvas（.canvas）保存在你选择的工作区文件夹中，不锁定数据。
+   - 点击左下角版本号或打开「设置 -> 关于与更新」即可检查并应用 GitHub Releases 新版本。
+
+项目主页：https://github.com/dong615119371/workhome
