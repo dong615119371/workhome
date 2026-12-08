@@ -73,6 +73,7 @@
 
 ## Completion Criteria
 
+- Update `AGENTS.md` (`Directory Map` and `Change-to-File Index`) whenever files or modules are added, removed, moved, renamed, or change responsibility.
 - Run `pnpm typecheck` and `pnpm test`; both exit 0 with zero failing tests.
 - Run `pnpm build` after changes touching build config, `src/main/`, `src/preload/`, or cross-module imports; exits 0.
 - Do not launch Electron GUI windows during automated verification.
