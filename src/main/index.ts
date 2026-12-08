@@ -1,0 +1,378 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
+import fs from 'fs'
+import path from 'path'
+import type { CanvasDoc, PtySpawnOptions } from '@shared/types'
+import { PtyManager } from './ptyManager'
+import { LocalPreviewServer } from './localPreviewServer'
+import {
+  assertInsideWorkspace,
+  createCanvasInWorkspace,
+  createWorkspaceFile,
+  createWorkspaceFolder,
+  duplicateCanvasFile,
+  ensureWorkspaceReady,
+  getGitFileDiff,
+  getGitSummary,
+  listCompiledSnapshots,
+  listWorkspaceCanvases,
+  listWorkspaceDir,
+  readCanvasFile,
+  readWorkspaceFile,
+  renameCanvasFile,
+  renameWorkspaceEntry,
+  saveCanvasFile,
+  saveWorkspaceTextFile,
+  searchWorkspaceFiles,
+  writeCompiledMarkdown
+} from './workspaceFs'
+
+interface AppPrefs {
+  lastWorkspace?: string
+}
+
+let mainWindow: BrowserWindow | null = null
+let ptyManager: PtyManager | null = null
+let previewServer: LocalPreviewServer | null = null
+let activeWorkspaceFolder = ''
+
+function requireActiveWorkspace(): string {
+  if (!activeWorkspaceFolder) {
+    activeWorkspaceFolder = getDefaultWorkspaceFolder()
+  }
+  return activeWorkspaceFolder
+}
+
+function getPrefsPath(): string {
+  return path.join(app.getPath('userData'), 'workbench-prefs.json')
+}
+
+function readPrefs(): AppPrefs {
+  try {
+    return JSON.parse(fs.readFileSync(getPrefsPath(), 'utf8')) as AppPrefs
+  } catch {
+    return {}
+  }
+}
+
+function savePrefs(prefs: AppPrefs): void {
+  try {
+    fs.mkdirSync(path.dirname(getPrefsPath()), { recursive: true })
+    fs.writeFileSync(getPrefsPath(), JSON.stringify(prefs, null, 2), 'utf8')
+  } catch {
+    // Non-fatal
+  }
+}
+
+function getDefaultWorkspaceFolder(): string {
+  const prefs = readPrefs()
+  if (prefs.lastWorkspace && fs.existsSync(prefs.lastWorkspace)) {
+    return prefs.lastWorkspace
+  }
+  const fallback = path.join(app.getPath('documents'), 'IdeaCanvasWorkspace')
+  return fallback
+}
+
+function resolveAppIconPath(): string | undefined {
+  const candidates = [
+    path.join(app.getAppPath(), 'resources', 'icon.ico'),
+    path.join(app.getAppPath(), 'resources', 'icon.png'),
+    path.join(__dirname, '../../resources/icon.ico'),
+    path.join(__dirname, '../../resources/icon.png')
+  ]
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p
+  }
+  return undefined
+}
+
+function sanitizeBrowserUserAgent(rawUa: string): string {
+  return rawUa
+    .replace(/\sElectron\/[\d.]+/gi, '')
+    .replace(/\sworkhome\/[\d.]+/gi, '')
+    .trim()
+}
+
+function createWindow(): void {
+  const iconPath = resolveAppIconPath()
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 960,
+    minHeight: 600,
+    title: 'Workhome',
+    icon: iconPath,
+    backgroundColor: '#F3F0EA',
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      webviewTag: true
+    }
+  })
+
+  Menu.setApplicationMenu(null)
+
+  // Harden embedded <webview> tags for the built-in browser tab
+  mainWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    delete webPreferences.preload
+    webPreferences.nodeIntegration = false
+    webPreferences.contextIsolation = true
+    webPreferences.sandbox = true
+    const src = (params.src || '').trim()
+    if (
+      src &&
+      src !== 'about:blank' &&
+      !src.startsWith('http://') &&
+      !src.startsWith('https://')
+    ) {
+      event.preventDefault()
+    }
+  })
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show()
+  })
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
+  })
+
+  if (process.env.ELECTRON_RENDERER_URL) {
+    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
+  } else {
+    void mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
+  }
+}
+
+function registerIpc(): void {
+  previewServer = new LocalPreviewServer(() => requireActiveWorkspace())
+
+  ptyManager = new PtyManager(
+    (sessionId, data) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('pty:data', { sessionId, data })
+      }
+    },
+    (sessionId, exitCode, signal) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('pty:exit', { sessionId, exitCode, signal })
+      }
+    }
+  )
+
+  ipcMain.handle('workspace:initDefault', () => {
+    const folder = getDefaultWorkspaceFolder()
+    activeWorkspaceFolder = folder
+    const info = ensureWorkspaceReady(folder, true)
+    savePrefs({ lastWorkspace: folder })
+    return info
+  })
+
+  ipcMain.handle('workspace:selectFolder', async () => {
+    if (!mainWindow) return null
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: '选择画布工作区目录',
+      properties: ['openDirectory', 'createDirectory']
+    })
+    if (res.canceled || res.filePaths.length === 0) return null
+    const folder = res.filePaths[0]
+    activeWorkspaceFolder = folder
+    savePrefs({ lastWorkspace: folder })
+    return ensureWorkspaceReady(folder, false)
+  })
+
+  ipcMain.handle('workspace:listCanvases', () => {
+    return listWorkspaceCanvases(requireActiveWorkspace())
+  })
+
+  ipcMain.handle('workspace:readCanvas', (_e, filePath: string) => {
+    return readCanvasFile(filePath, requireActiveWorkspace())
+  })
+
+  ipcMain.handle('workspace:saveCanvas', (_e, filePath: string, doc: CanvasDoc) => {
+    saveCanvasFile(filePath, doc, requireActiveWorkspace())
+    return { ok: true }
+  })
+
+  ipcMain.handle('workspace:createCanvas', (_e, _folderPath: string, name: string) => {
+    return createCanvasInWorkspace(requireActiveWorkspace(), name)
+  })
+
+  ipcMain.handle('workspace:renameCanvas', (_e, oldPath: string, newName: string) => {
+    return renameCanvasFile(oldPath, newName, requireActiveWorkspace())
+  })
+
+  ipcMain.handle('workspace:duplicateCanvas', (_e, filePath: string) => {
+    return duplicateCanvasFile(filePath, requireActiveWorkspace())
+  })
+
+  ipcMain.handle('fs:trashPath', async (_e, targetPath: string) => {
+    const safe = assertInsideWorkspace(requireActiveWorkspace(), targetPath)
+    if (path.resolve(safe).toLowerCase() === path.resolve(requireActiveWorkspace()).toLowerCase()) {
+      throw new Error('不能删除当前工作区根目录')
+    }
+    await shell.trashItem(safe)
+    return { ok: true }
+  })
+
+  ipcMain.handle('fs:createFile', (_e, parentDir: string | undefined, name: string) => {
+    return createWorkspaceFile(requireActiveWorkspace(), parentDir, name)
+  })
+
+  ipcMain.handle('fs:createFolder', (_e, parentDir: string | undefined, name: string) => {
+    return createWorkspaceFolder(requireActiveWorkspace(), parentDir, name)
+  })
+
+  ipcMain.handle('fs:renameEntry', (_e, oldPath: string, newName: string) => {
+    return renameWorkspaceEntry(requireActiveWorkspace(), oldPath, newName)
+  })
+
+  ipcMain.handle('fs:saveFile', (_e, targetPath: string, content: string) => {
+    saveWorkspaceTextFile(requireActiveWorkspace(), targetPath, content)
+    return { ok: true }
+  })
+
+  ipcMain.handle(
+    'workspace:writeCompiledMarkdown',
+    (_e, _workspaceFolder: string, canvasName: string, markdown: string) => {
+      return writeCompiledMarkdown(requireActiveWorkspace(), canvasName, markdown)
+    }
+  )
+
+  ipcMain.handle(
+    'fs:listDir',
+    (_e, _workspaceFolder: string, targetDir?: string, showHidden?: boolean) => {
+      return listWorkspaceDir(requireActiveWorkspace(), targetDir, showHidden ?? true)
+    }
+  )
+
+  ipcMain.handle(
+    'fs:searchFiles',
+    (_e, _workspaceFolder: string, query: string, limit?: number) => {
+      return searchWorkspaceFiles(requireActiveWorkspace(), query, limit)
+    }
+  )
+
+  ipcMain.handle(
+    'fs:readFile',
+    (_e, _workspaceFolder: string, targetPath: string, forceText?: boolean) => {
+      return readWorkspaceFile(requireActiveWorkspace(), targetPath, forceText ?? false)
+    }
+  )
+
+  ipcMain.handle('preview:getLocalUrl', (_e, targetPath: string) => {
+    return previewServer!.getPreviewUrlForPath(targetPath)
+  })
+
+  ipcMain.handle('shell:showInFolder', (_e, targetPath: string) => {
+    const safe = assertInsideWorkspace(requireActiveWorkspace(), targetPath)
+    shell.showItemInFolder(safe)
+  })
+
+  ipcMain.handle('shell:openPath', (_e, targetPath: string) => {
+    const safe = assertInsideWorkspace(requireActiveWorkspace(), targetPath)
+    return shell.openPath(safe)
+  })
+
+  ipcMain.handle('workspace:listSnapshots', () => {
+    return listCompiledSnapshots(requireActiveWorkspace())
+  })
+
+  ipcMain.handle('git:summary', () => {
+    return getGitSummary(requireActiveWorkspace())
+  })
+
+  ipcMain.handle('git:diff', (_e, _workspaceFolder: string, relPath: string) => {
+    return getGitFileDiff(requireActiveWorkspace(), relPath)
+  })
+
+  ipcMain.handle('shell:openExternal', (_e, url: string) => {
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      return shell.openExternal(url)
+    }
+    return Promise.resolve()
+  })
+
+  ipcMain.handle('pty:spawn', (_e, options: PtySpawnOptions) => {
+    return ptyManager!.spawn(options)
+  })
+
+  ipcMain.handle('pty:write', (_e, sessionId: string, data: string) => {
+    ptyManager?.write(sessionId, data)
+  })
+
+  ipcMain.handle(
+    'pty:injectCommand',
+    (_e, sessionId: string, text: string, submit?: boolean) => {
+      ptyManager?.injectCommand(sessionId, text, submit ?? true)
+    }
+  )
+
+  ipcMain.handle('pty:resize', (_e, sessionId: string, cols: number, rows: number) => {
+    ptyManager?.resize(sessionId, cols, rows)
+  })
+
+  ipcMain.handle('pty:kill', (_e, sessionId: string) => {
+    ptyManager?.kill(sessionId)
+  })
+}
+
+app.on('web-contents-created', (_event, contents) => {
+  if (contents.getType() !== 'webview') return
+  const cleanUa = sanitizeBrowserUserAgent(contents.getUserAgent())
+  if (cleanUa) {
+    contents.setUserAgent(cleanUa)
+  }
+  contents.on('will-navigate', (navEvent, navUrl) => {
+    if (
+      navUrl !== 'about:blank' &&
+      !navUrl.startsWith('http://') &&
+      !navUrl.startsWith('https://')
+    ) {
+      navEvent.preventDefault()
+    }
+  })
+  contents.setWindowOpenHandler(({ url, disposition }) => {
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      if (
+        (disposition === 'background-tab' || disposition === 'new-window') &&
+        mainWindow &&
+        !mainWindow.isDestroyed()
+      ) {
+        mainWindow.webContents.send('browser:openTab', url)
+      } else {
+        void contents.loadURL(url)
+      }
+    }
+    return { action: 'deny' }
+  })
+})
+
+app.whenReady().then(() => {
+  if (process.platform === 'win32') {
+    app.setAppUserModelId('com.workhome.desktop')
+  }
+  registerIpc()
+  createWindow()
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow()
+    }
+  })
+})
+
+app.on('before-quit', () => {
+  ptyManager?.killAll()
+  previewServer?.close()
+})
+
+app.on('window-all-closed', () => {
+  ptyManager?.killAll()
+  previewServer?.close()
+  if (process.platform !== 'darwin') {
+    app.quit()
+  }
+})

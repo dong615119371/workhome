@@ -1,0 +1,505 @@
+@layer theme, base, xyflow, components, utilities;
+@import 'tailwindcss';
+@import '@xyflow/react/dist/style.css';
+@import '@xterm/xterm/css/xterm.css';
+
+:root,
+[data-theme='paper'] {
+  --bg-app: #f3f0ea;
+  --bg-sidebar: #ebe7df;
+  --bg-card: #fbfaf7;
+  --bg-elevated: #ffffff;
+  --bg-muted: #e6e1d7;
+  --bg-hover: #e2dcd1;
+  --bg-terminal: #1b1a18;
+
+  --border-subtle: #ded8cc;
+  --border-strong: #bdb5a5;
+  --border-focus: #3a352e;
+  --border-terminal: #2d2b27;
+
+  --text-primary: #1f1d1a;
+  --text-secondary: #5d574e;
+  --text-muted: #8a8275;
+  --text-inverse: #faf8f4;
+
+  --accent: #272420;
+  --accent-hover: #3d3832;
+  --accent-fg: #faf8f4;
+
+  --edge-ink: #3c3730;
+  --edge-color-sage: #4a7856;
+  --edge-color-amber: #b87c18;
+  --edge-color-rust: #b34232;
+  --edge-color-slate: #4f6c88;
+  --edge-color-glow: #d99b06;
+  --edge-constrain: #b34232;
+  --edge-conflict: #b57a1a;
+  --edge-ref: #938b7e;
+  --guide-line: #4f6c88;
+  --canvas-dot: #d6cfc2;
+
+  --card-tint-stone: #f3f0e8;
+  --card-tint-amber: #fbf5e6;
+  --card-tint-sage: #eef4ee;
+  --card-tint-rust: #faf0ee;
+  --card-tint-slate: #eff2f5;
+
+  --card-stripe-stone: #9b9385;
+  --card-stripe-amber: #c28824;
+  --card-stripe-sage: #588263;
+  --card-stripe-rust: #b84b3a;
+  --card-stripe-slate: #5c748c;
+
+  /* Spectral glow accent card (Paper light theme) */
+  --card-glow-bg: #fffdf3;
+  --card-glow-border: #eab308;
+  --card-glow-outer: rgba(245, 190, 24, 0.56);
+  --card-glow-halo: rgba(250, 204, 21, 0.28);
+  --card-glow-inner: rgba(255, 248, 196, 0.9);
+}
+
+[data-theme='graphite'] {
+  --bg-app: #18191b;
+  --bg-sidebar: #141517;
+  --bg-card: #222428;
+  --bg-elevated: #282b30;
+  --bg-muted: #26292e;
+  --bg-hover: #2d3036;
+  --bg-terminal: #121315;
+
+  --border-subtle: #2f3238;
+  --border-strong: #434750;
+  --border-focus: #b4bac6;
+  --border-terminal: #26282d;
+
+  --text-primary: #eaecf0;
+  --text-secondary: #a2a8b4;
+  --text-muted: #6f7582;
+  --text-inverse: #141517;
+
+  --accent: #e4e7ec;
+  --accent-hover: #ffffff;
+  --accent-fg: #141517;
+
+  --edge-ink: #b9bec8;
+  --edge-color-sage: #69a77b;
+  --edge-color-amber: #dfa240;
+  --edge-color-rust: #df695b;
+  --edge-color-slate: #79a0c4;
+  --edge-color-glow: #fde047;
+  --edge-constrain: #df695b;
+  --edge-conflict: #dfa240;
+  --edge-ref: #676d79;
+  --guide-line: #79a0c4;
+  --canvas-dot: #2b2e34;
+
+  --card-tint-stone: #26282c;
+  --card-tint-amber: #2a261e;
+  --card-tint-sage: #1e2822;
+  --card-tint-rust: #2b2020;
+  --card-tint-slate: #1f252c;
+
+  --card-stripe-stone: #7b808c;
+  --card-stripe-amber: #d49838;
+  --card-stripe-sage: #639672;
+  --card-stripe-rust: #d86557;
+  --card-stripe-slate: #6f8fad;
+
+  /* Spectral glow accent card (Graphite dark theme) */
+  --card-glow-bg: #26251f;
+  --card-glow-border: #fde68a;
+  --card-glow-outer: rgba(250, 220, 108, 0.62);
+  --card-glow-halo: rgba(245, 198, 60, 0.28);
+  --card-glow-inner: rgba(255, 250, 224, 0.32);
+}
+
+@layer base {
+  * {
+    border-color: var(--border-subtle);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-app);
+    color: var(--text-primary);
+    font-family:
+      'Noto Sans SC',
+      'Inter',
+      'PingFang SC',
+      'Microsoft YaHei UI',
+      'Segoe UI',
+      system-ui,
+      sans-serif;
+  }
+}
+
+/* De-engineer React Flow defaults */
+.react-flow__node {
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+
+.react-flow__attribution {
+  display: none !important;
+}
+
+.react-flow__selection {
+  background: color-mix(in srgb, var(--accent) 8%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent) !important;
+}
+
+.react-flow__resize-control.handle {
+  width: 7px !important;
+  height: 7px !important;
+  border-radius: 2px !important;
+  border: 1px solid var(--border-focus) !important;
+  background: var(--bg-elevated) !important;
+}
+
+.react-flow__resize-control.line {
+  border-color: transparent !important;
+}
+
+/* Subtle stroke draw animation for newly created edges */
+@keyframes edge-draw {
+  from {
+    stroke-dashoffset: 36;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.wb-edge-path {
+  transition: stroke-width 120ms ease, opacity 120ms ease;
+}
+
+.wb-edge-new {
+  animation: edge-draw 160ms ease-out;
+}
+
+/* Minecraft Spectral Arrow / Glowing outline accent card */
+.wb-card-glow {
+  border-color: var(--card-glow-border) !important;
+  border-width: 1.5px;
+  box-shadow:
+    inset 0 0 0 1px var(--card-glow-inner),
+    0 0 0 1px var(--card-glow-outer),
+    0 0 12px 1px var(--card-glow-outer),
+    0 0 26px 3px var(--card-glow-halo) !important;
+}
+
+.wb-card-glow-selected {
+  box-shadow:
+    inset 0 0 0 1px var(--card-glow-inner),
+    0 0 0 1.5px var(--card-glow-border),
+    0 0 16px 2px var(--card-glow-outer),
+    0 0 32px 5px var(--card-glow-halo) !important;
+}
+
+/* Generous invisible hit area for node connection handles with crisp minimal dot */
+.wb-handle.react-flow__handle {
+  width: 24px !important;
+  height: 24px !important;
+  background: transparent !important;
+  border: none !important;
+  border-radius: 9999px !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: crosshair;
+  z-index: 15;
+}
+
+.wb-handle.react-flow__handle::after {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 9999px;
+  background: var(--bg-elevated);
+  border: 1.5px solid var(--border-focus);
+  box-shadow: 0 0 0 2px var(--bg-card);
+  transition: transform 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.wb-handle.react-flow__handle:hover::after,
+.wb-handle.react-flow__handle.connectingto::after,
+.wb-handle.react-flow__handle.connectingfrom::after {
+  transform: scale(1.3);
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+/* Compact markdown rendering inside read-only cards */
+.wb-card-md p {
+  margin: 0.25rem 0;
+}
+.wb-card-md p:first-child {
+  margin-top: 0;
+}
+.wb-card-md p:last-child {
+  margin-bottom: 0;
+}
+.wb-card-md ul,
+.wb-card-md ol {
+  margin: 0.25rem 0;
+  padding-left: 1.1rem;
+}
+.wb-card-md ul {
+  list-style-type: disc;
+}
+.wb-card-md ol {
+  list-style-type: decimal;
+}
+.wb-card-md code {
+  font-family: 'Sarasa Mono SC', 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+  font-size: 0.85em;
+  padding: 0.05rem 0.3rem;
+  border-radius: 3px;
+  background: var(--bg-muted);
+}
+.wb-card-md blockquote {
+  border-left: 2px solid var(--border-strong);
+  padding-left: 0.5rem;
+  color: var(--text-secondary);
+  margin: 0.25rem 0;
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-muted) 35%, transparent);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-muted) 55%, transparent);
+}
+
+/* xterm container polish */
+.wb-xterm-host .xterm {
+  height: 100%;
+  padding: 8px 10px 6px 12px;
+}
+.wb-xterm-host .xterm-viewport {
+  overflow-y: auto !important;
+}
+
+/* Electron webview full-height container */
+.wb-webview {
+  display: inline-flex;
+  width: 100%;
+  height: 100%;
+}
+
+/* Document preview markdown typography */
+.wb-doc-md h1 {
+  font-size: 1.25rem;
+  font-weight: 700;
+  margin: 0 0 0.75rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.wb-doc-md h2 {
+  font-size: 1.05rem;
+  font-weight: 600;
+  margin: 1.1rem 0 0.5rem;
+}
+.wb-doc-md h3 {
+  font-size: 0.95rem;
+  font-weight: 600;
+  margin: 0.9rem 0 0.4rem;
+}
+.wb-doc-md p {
+  margin: 0.45rem 0;
+}
+.wb-doc-md ul,
+.wb-doc-md ol {
+  margin: 0.45rem 0;
+  padding-left: 1.35rem;
+}
+.wb-doc-md ul {
+  list-style-type: disc;
+}
+.wb-doc-md ol {
+  list-style-type: decimal;
+}
+.wb-doc-md pre {
+  margin: 0.65rem 0;
+  padding: 0.7rem 0.85rem;
+  border-radius: 6px;
+  background: var(--bg-app);
+  border: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  font-family: 'Maple Mono Normal NF CN', 'JetBrainsMono NF', Consolas, monospace;
+  font-size: 12px;
+}
+.wb-doc-md code {
+  font-family: 'Maple Mono Normal NF CN', 'JetBrainsMono NF', Consolas, monospace;
+  font-size: 0.88em;
+  padding: 0.08rem 0.32rem;
+  border-radius: 3px;
+  background: var(--bg-muted);
+}
+.wb-doc-md pre code {
+  padding: 0;
+  background: transparent;
+}
+.wb-doc-md blockquote {
+  border-left: 2.5px solid var(--border-strong);
+  padding-left: 0.75rem;
+  color: var(--text-secondary);
+  margin: 0.5rem 0;
+}
+.wb-doc-md hr {
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  margin: 1rem 0;
+}
+
+/* Restraint-first motion primitives (140ms-220ms smooth cubic-bezier) */
+@keyframes wb-card-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes wb-card-focus-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@keyframes wb-popover-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes wb-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes wb-dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes wb-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes wb-tab-fade {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes wb-loading-slide {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(340%);
+  }
+}
+
+.wb-card-enter {
+  animation: wb-card-enter 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wb-card-focus-pulse {
+  animation: wb-card-focus-pulse 700ms ease-out;
+}
+
+.wb-popover-in {
+  transform-origin: top left;
+  animation: wb-popover-in 130ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wb-overlay-in {
+  animation: wb-overlay-in 150ms ease-out both;
+}
+
+.wb-dialog-in {
+  animation: wb-dialog-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wb-toast-in {
+  animation: wb-toast-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wb-tab-fade {
+  animation: wb-tab-fade 140ms ease-out both;
+}
+
+.wb-loading-bar {
+  animation: wb-loading-slide 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-card-enter,
+  .wb-card-focus-pulse,
+  .wb-popover-in,
+  .wb-overlay-in,
+  .wb-dialog-in,
+  .wb-toast-in,
+  .wb-tab-fade,
+  .wb-loading-bar,
+  .wb-edge-new {
+    animation: none !important;
+  }
+}
