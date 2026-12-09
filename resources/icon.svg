@@ -1,11 +1,58 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <rect x="12" y="12" width="232" height="232" rx="52" fill="#23201C"/>
-  <rect x="16" y="16" width="224" height="224" rx="48" fill="none" stroke="#3B362F" stroke-width="3"/>
-  <!-- Architectural home outline -->
-  <path d="M56 122 L128 60 L200 122" fill="none" stroke="#F4F0E8" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M74 110 V184 Q74 196 86 196 H170 Q182 196 182 184 V110" fill="none" stroke="#F4F0E8" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- Connected canvas nodes inside the house -->
-  <line x1="112" y1="138" x2="148" y2="162" stroke="#D7B26D" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="106" cy="134" r="15" fill="#E5A93B"/>
-  <circle cx="152" cy="164" r="13" fill="#F4F0E8"/>
+  <defs>
+    <linearGradient id="boardBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FDFBF7"/>
+      <stop offset="100%" stop-color="#ECE6DA"/>
+    </linearGradient>
+    <linearGradient id="aiCardBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#272521"/>
+      <stop offset="100%" stop-color="#141311"/>
+    </linearGradient>
+    <linearGradient id="amberFlow" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#EB9A34"/>
+      <stop offset="100%" stop-color="#D47418"/>
+    </linearGradient>
+    <filter id="cardShadowLight" x="-16%" y="-14%" width="136%" height="142%">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#1E1B16" flood-opacity="0.13"/>
+    </filter>
+    <filter id="cardShadowDark" x="-16%" y="-14%" width="136%" height="142%">
+      <feDropShadow dx="0" dy="8" stdDeviation="7" flood-color="#12100E" flood-opacity="0.24"/>
+    </filter>
+  </defs>
+
+  <!-- Whiteboard squircle base -->
+  <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#boardBg)" stroke="#C8BFB0" stroke-width="4"/>
+  <rect x="16" y="16" width="224" height="224" rx="50" fill="none" stroke="#FFFFFF" stroke-opacity="0.8" stroke-width="2"/>
+
+  <!-- Subtle infinite-canvas dot matrix -->
+  <g fill="#C9C0B0" opacity="0.68">
+    <circle cx="56" cy="56" r="2.6"/><circle cx="92" cy="56" r="2.6"/><circle cx="128" cy="56" r="2.6"/><circle cx="164" cy="56" r="2.6"/><circle cx="200" cy="56" r="2.6"/>
+    <circle cx="56" cy="92" r="2.6"/><circle cx="92" cy="92" r="2.6"/><circle cx="128" cy="92" r="2.6"/><circle cx="164" cy="92" r="2.6"/><circle cx="200" cy="92" r="2.6"/>
+    <circle cx="56" cy="128" r="2.6"/><circle cx="92" cy="128" r="2.6"/><circle cx="128" cy="128" r="2.6"/><circle cx="164" cy="128" r="2.6"/><circle cx="200" cy="128" r="2.6"/>
+    <circle cx="56" cy="164" r="2.6"/><circle cx="92" cy="164" r="2.6"/><circle cx="128" cy="164" r="2.6"/><circle cx="164" cy="164" r="2.6"/><circle cx="200" cy="164" r="2.6"/>
+    <circle cx="56" cy="200" r="2.6"/><circle cx="92" cy="200" r="2.6"/><circle cx="128" cy="200" r="2.6"/><circle cx="164" cy="200" r="2.6"/><circle cx="200" cy="200" r="2.6"/>
+  </g>
+
+  <!-- Bidirectional flow: Human -> AI (top-right warm amber) -->
+  <path d="M 140 82 H 164 Q 180 82 180 98 V 111" fill="none" stroke="url(#amberFlow)" stroke-width="10.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 166 106 L 180 121 L 194 106 Z" fill="#D87A1D" stroke="#D87A1D" stroke-width="3" stroke-linejoin="round"/>
+
+  <!-- Bidirectional flow: AI -> Human (bottom-left crisp ink) -->
+  <path d="M 116 174 H 92 Q 76 174 76 158 V 145" fill="none" stroke="#2B2824" stroke-width="10.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 62 150 L 76 135 L 90 150 Z" fill="#2B2824" stroke="#2B2824" stroke-width="3" stroke-linejoin="round"/>
+
+  <!-- Human card (top-left, crisp white paper with refined ink border) -->
+  <g filter="url(#cardShadowLight)">
+    <rect x="36" y="46" width="100" height="76" rx="16" fill="#FFFFFF" stroke="#262420" stroke-width="5"/>
+    <rect x="54" y="68" width="58" height="10" rx="5" fill="#262420"/>
+    <rect x="54" y="88" width="40" height="9" rx="4.5" fill="#9E9586"/>
+  </g>
+
+  <!-- AI card (bottom-right, obsidian ink with amber spark) -->
+  <g filter="url(#cardShadowDark)">
+    <rect x="120" y="134" width="100" height="76" rx="16" fill="url(#aiCardBg)" stroke="#3B3731" stroke-width="2.5"/>
+    <circle cx="144" cy="160" r="8" fill="#F09E34"/>
+    <rect x="160" y="155" width="42" height="10" rx="5" fill="#F7F3EC"/>
+    <rect x="136" y="177" width="66" height="9" rx="4.5" fill="#8C857B"/>
+  </g>
 </svg>
