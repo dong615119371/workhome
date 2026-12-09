@@ -8,7 +8,7 @@ export function assertInsideWorkspace(workspaceFolder: string, targetPath: strin
   const resLower = resolved.toLowerCase()
   const prefix = rootLower.endsWith(path.sep) ? rootLower : rootLower + path.sep
   if (resLower !== rootLower && !resLower.startsWith(prefix)) {
-    throw new Error('路径超出当前工作区范围')
+    throw new Error('Path escapes the current workspace')
   }
   return resolved
 }

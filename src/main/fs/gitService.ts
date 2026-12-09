@@ -99,10 +99,10 @@ export async function getGitFileDiff(
           .map((l) => `+${l}`)
           .join('\n')}`
       }
-      return `（未跟踪的非文本文件：${safeRel}）`
+      return `(Untracked non-text file: ${safeRel})`
     }
-    return '（当前文件无文本差异）'
+    return '(No textual diff for this file)'
   } catch (err) {
-    return err instanceof Error ? err.message : '读取差异失败'
+    return err instanceof Error ? err.message : 'Failed to read diff'
   }
 }

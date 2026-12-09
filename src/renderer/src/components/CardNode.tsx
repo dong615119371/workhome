@@ -8,7 +8,7 @@ import {
   type NodeProps
 } from '@xyflow/react'
 import ReactMarkdown from 'react-markdown'
-import { Trash2 } from 'lucide-react'
+import { ExternalLink, FolderTree, Trash2 } from 'lucide-react'
 import type { CardColorPreset } from '@shared/types'
 import {
   useWorkbenchStore,
@@ -17,20 +17,21 @@ import {
 } from '@/store/workbenchStore'
 import { isImeEvent } from '@/lib/ime'
 import { cn } from '@/lib/utils'
+import { useT, type MessageKey } from '@/lib/i18n'
 
 export const CARD_COLOR_PRESETS: {
   id: CardColorPreset
-  label: string
+  labelKey: MessageKey
   dot: string
   glow?: boolean
 }[] = [
-  { id: 'none', label: '素白', dot: 'var(--border-strong)' },
-  { id: 'stone', label: '石灰', dot: 'var(--card-stripe-stone)' },
-  { id: 'sage', label: '青苔', dot: 'var(--card-stripe-sage)' },
-  { id: 'amber', label: '赭黄', dot: 'var(--card-stripe-amber)' },
-  { id: 'rust', label: '锈红', dot: 'var(--card-stripe-rust)' },
-  { id: 'slate', label: '青灰', dot: 'var(--card-stripe-slate)' },
-  { id: 'glow', label: '荧光强调', dot: 'var(--card-glow-border)', glow: true }
+  { id: 'none', labelKey: 'card.color.none', dot: 'var(--border-strong)' },
+  { id: 'stone', labelKey: 'card.color.stone', dot: 'var(--card-stripe-stone)' },
+  { id: 'sage', labelKey: 'card.color.sage', dot: 'var(--card-stripe-sage)' },
+  { id: 'amber', labelKey: 'card.color.amber', dot: 'var(--card-stripe-amber)' },
+  { id: 'rust', labelKey: 'card.color.rust', dot: 'var(--card-stripe-rust)' },
+  { id: 'slate', labelKey: 'card.color.slate', dot: 'var(--card-stripe-slate)' },
+  { id: 'glow', labelKey: 'card.color.glow', dot: 'var(--card-glow-border)', glow: true }
 ]
 
 const TINT_BG: Record<CardColorPreset, string> = {
@@ -56,11 +57,22 @@ const STRIPE_COLOR: Record<CardColorPreset, string> = {
 const zoomSelector = (s: { transform: [number, number, number] }): boolean =>
   s.transform[2] < 0.58
 
+function focusAtEnd(el: HTMLInputElement | HTMLTextAreaElement | null): void {
+  if (!el) return
+  el.focus()
+  const len = el.value.length
+  el.setSelectionRange(len, len)
+  if (el.tagName === 'TEXTAREA') {
+    el.scrollTop = el.scrollHeight
+  }
+}
+
 export const CardNode = React.memo(function CardNode({
   id,
   data,
   selected
 }: NodeProps<WorkbenchNode>): React.JSX.Element {
+  const { t } = useT()
   const cardData = data as CardNodeData
   const isZoomCollapsed = useStore(zoomSelector)
   const connection = useConnection()
@@ -76,6 +88,7 @@ export const CardNode = React.memo(function CardNode({
   const updateCardData = useWorkbenchStore((s) => s.updateCardData)
   const renameCardCid = useWorkbenchStore((s) => s.renameCardCid)
   const deleteNode = useWorkbenchStore((s) => s.deleteNode)
+  const openLinkedCanvas = useWorkbenchStore((s) => s.openLinkedCanvas)
 
   const [editingBody, setEditingBody] = React.useState(false)
   const [editingCid, setEditingCid] = React.useState(false)
@@ -163,7 +176,7 @@ export const CardNode = React.memo(function CardNode({
 
   React.useEffect(() => {
     if (cardData.autoFocusTitle) {
-      titleInputRef.current?.focus()
+      focusAtEnd(titleInputRef.current)
       updateCardData(id, { autoFocusTitle: false })
     }
   }, [cardData.autoFocusTitle, id, updateCardData])
@@ -175,7 +188,7 @@ export const CardNode = React.memo(function CardNode({
       }
       setEditingBody(true)
       setEditingBodyNodeId(null)
-      setTimeout(() => bodyRef.current?.focus(), 0)
+      setTimeout(() => focusAtEnd(bodyRef.current), 0)
     }
   }, [editingBodyNodeId, id, cardData.collapsed, setEditingBodyNodeId, updateCardData])
 
@@ -279,7 +292,7 @@ export const CardNode = React.memo(function CardNode({
         ) : (
           <button
             type="button"
-            title="点击修改编号（A–Z + 0–999）"
+            title={t('card.tip.editCid')}
             onClick={(e) => {
               e.stopPropagation()
               setCidDraft(cardData.cid)
@@ -307,7 +320,7 @@ export const CardNode = React.memo(function CardNode({
           <div ref={colorPickerRef} className="relative">
             <button
               type="button"
-              title="卡片色标"
+              title={t('card.tip.color')}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation()
@@ -335,7 +348,7 @@ export const CardNode = React.memo(function CardNode({
                   <button
                     key={c.id}
                     type="button"
-                    title={c.label}
+                    title={t(c.labelKey)}
                     onClick={(e) => {
                       e.stopPropagation()
                       updateCardData(id, { colorPreset: c.id })
@@ -359,7 +372,7 @@ export const CardNode = React.memo(function CardNode({
 
           <button
             type="button"
-            title="删除卡片"
+            title={t('card.tip.delete')}
             onClick={(e) => {
               e.stopPropagation()
               deleteNode(id)
@@ -377,7 +390,7 @@ export const CardNode = React.memo(function CardNode({
           ref={titleInputRef}
           type="text"
           value={titleDraft}
-          placeholder="想法标题..."
+          placeholder={t('card.titlePlaceholder')}
           onChange={(e) => {
             const val = e.target.value
             setTitleDraft(val)
@@ -405,7 +418,7 @@ export const CardNode = React.memo(function CardNode({
             if (e.key === 'Enter') {
               e.preventDefault()
               setEditingBody(true)
-              setTimeout(() => bodyRef.current?.focus(), 0)
+              setTimeout(() => focusAtEnd(bodyRef.current), 0)
             } else if (e.key === 'Escape') {
               e.currentTarget.blur()
             }
@@ -416,6 +429,28 @@ export const CardNode = React.memo(function CardNode({
           )}
         />
 
+        {cardData.linkedCanvasFile && (
+          <div className="nodrag mt-1.5 flex items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)]/45 px-1.5 py-1 text-[10.5px] text-[var(--text-secondary)]">
+            <FolderTree className="h-3 w-3 shrink-0 opacity-70" />
+            <span className="min-w-0 flex-1 truncate font-mono">
+              {cardData.linkedCanvasFile}
+            </span>
+            <button
+              type="button"
+              title={t('card.tip.openSubCanvas')}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation()
+                void openLinkedCanvas(cardData.linkedCanvasFile!)
+              }}
+              className="flex shrink-0 cursor-pointer items-center gap-0.5 whitespace-nowrap rounded px-1 py-0.5 font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <span>{t('card.openSubCanvas')}</span>
+              <ExternalLink className="h-2.5 w-2.5" />
+            </button>
+          </div>
+        )}
+
         {!showCollapsed && (
           <div
             className="mt-1.5 flex-1 overflow-auto"
@@ -423,7 +458,7 @@ export const CardNode = React.memo(function CardNode({
               e.stopPropagation()
               if (!editingBody) {
                 setEditingBody(true)
-                setTimeout(() => bodyRef.current?.focus(), 0)
+                setTimeout(() => focusAtEnd(bodyRef.current), 0)
               }
             }}
           >
@@ -431,7 +466,7 @@ export const CardNode = React.memo(function CardNode({
               <textarea
                 ref={bodyRef}
                 value={bodyDraft}
-                placeholder="自由记录正文（支持 Markdown，失焦渲染）..."
+                placeholder={t('card.bodyPlaceholder')}
                 onChange={(e) => {
                   const val = e.target.value
                   setBodyDraft(val)
@@ -469,7 +504,7 @@ export const CardNode = React.memo(function CardNode({
               </div>
             ) : (
               <p className="cursor-text text-[12px] text-[var(--text-muted)]/50">
-                点击补充正文...
+                {t('card.bodyEmpty')}
               </p>
             )}
           </div>

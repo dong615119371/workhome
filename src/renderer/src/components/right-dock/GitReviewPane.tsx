@@ -3,8 +3,10 @@ import { GitBranch, RefreshCw } from 'lucide-react'
 import type { GitStatusSummary } from '@shared/types'
 import { useWorkbenchStore } from '@/store/workbenchStore'
 import { cn } from '@/lib/utils'
+import { useT } from '@/lib/i18n'
 
 export function GitReviewPane(): React.JSX.Element {
+  const { t } = useT()
   const workspaceFolder = useWorkbenchStore((s) => s.workspaceFolder)
   const [summary, setSummary] = React.useState<GitStatusSummary | null>(null)
   const [selectedPath, setSelectedPath] = React.useState<string | null>(null)
@@ -48,17 +50,17 @@ export function GitReviewPane(): React.JSX.Element {
         <div className="flex min-w-0 items-center gap-1.5">
           <GitBranch className="h-3 w-3 shrink-0" />
           <span className="truncate font-mono">
-            {summary?.isRepo ? summary.branch || 'HEAD' : '非 Git 仓库'}
+            {summary?.isRepo ? summary.branch || 'HEAD' : t('git.notRepo')}
           </span>
           {summary?.isRepo && (
             <span className="shrink-0 whitespace-nowrap">
-              · {summary.changedFiles.length} 项变更
+              {t('git.changedCount', { count: summary.changedFiles.length })}
             </span>
           )}
         </div>
         <button
           type="button"
-          title="刷新变更"
+          title={t('git.refreshTitle')}
           onClick={() => void refresh()}
           className="flex h-5.5 w-5.5 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
         >
@@ -68,11 +70,11 @@ export function GitReviewPane(): React.JSX.Element {
 
       {!summary?.isRepo ? (
         <div className="flex flex-1 items-center justify-center text-xs text-[var(--text-muted)]">
-          当前工作区目录不是 Git 仓库
+          {t('git.notRepoEmpty')}
         </div>
       ) : summary.changedFiles.length === 0 ? (
         <div className="flex flex-1 items-center justify-center text-xs text-[var(--text-muted)]">
-          工作区干净，暂无未提交变更
+          {t('git.clean')}
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">

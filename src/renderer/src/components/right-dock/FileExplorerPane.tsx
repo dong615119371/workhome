@@ -23,6 +23,7 @@ import type { WorkspaceFileEntry } from '@shared/types'
 import { useWorkbenchStore } from '@/store/workbenchStore'
 import { isImeEvent } from '@/lib/ime'
 import { cn } from '@/lib/utils'
+import { useT } from '@/lib/i18n'
 
 interface FileExplorerPaneProps {
   onCopyPath: (fullPath: string, relPath: string) => void
@@ -53,6 +54,7 @@ export function FileExplorerPane({
   onCopyPath,
   onSendEntryToCanvas
 }: FileExplorerPaneProps): React.JSX.Element {
+  const { t } = useT()
   const workspaceFolder = useWorkbenchStore((s) => s.workspaceFolder)
   const settings = useWorkbenchStore((s) => s.settings)
   const openCanvas = useWorkbenchStore((s) => s.openCanvas)
@@ -159,14 +161,14 @@ export function FileExplorerPane({
         const created = await window.workbench.createWorkspaceFile(target.parentDir, name)
         await refreshDir(target.parentDir)
         openFilePreviewTab(created.fullPath, created.relPath, created.name, { forceRaw: true })
-        showToast(`已新建文件「${created.name}」`)
+        showToast(t('explorer.toast.fileCreated', { name: created.name }))
       } else {
         const created = await window.workbench.createWorkspaceFolder(target.parentDir, name)
         await refreshDir(target.parentDir)
-        showToast(`已新建文件夹「${created.name}」`)
+        showToast(t('explorer.toast.folderCreated', { name: created.name }))
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '创建失败')
+      showToast(err instanceof Error ? err.message : t('explorer.toast.createFailed'))
     }
   }
 
@@ -179,9 +181,9 @@ export function FileExplorerPane({
       closeFileTabsUnderPath(entry.fullPath)
       await loadRoot()
       await syncAfterFileSystemMutation(entry.fullPath)
-      showToast(`已重命名为「${nextName}」`)
+      showToast(t('explorer.toast.renamed', { name: nextName }))
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '重命名失败')
+      showToast(err instanceof Error ? err.message : t('explorer.toast.renameFailed'))
     }
   }
 
@@ -195,23 +197,23 @@ export function FileExplorerPane({
         state.canvases.length <= 1 &&
         state.canvases.some((c) => c.fullPath.toLowerCase() === entry.fullPath.toLowerCase())
       ) {
-        showToast('至少需要保留一张画布，无法删除最后一张 .canvas')
+        showToast(t('explorer.toast.keepOneCanvas'))
         return
       }
       await window.workbench.trashPath(entry.fullPath)
       closeFileTabsUnderPath(entry.fullPath)
       await loadRoot()
       await syncAfterFileSystemMutation(entry.fullPath)
-      showToast(`已将「${entry.name}」移至回收站`)
+      showToast(t('explorer.toast.trashed', { name: entry.name }))
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '删除失败')
+      showToast(err instanceof Error ? err.message : t('explorer.toast.deleteFailed'))
     }
   }
 
   const handleOpenFileSmart = async (entry: WorkspaceFileEntry): Promise<void> => {
     if (entry.ext === '.canvas') {
       await openCanvas(entry.fullPath)
-      showToast(`已切换画布「${entry.name}」`)
+      showToast(t('explorer.toast.canvasSwitched', { name: entry.name }))
       return
     }
     if (WEB_EXTS.has(entry.ext) && settings.openWebFilesInBrowser) {
@@ -323,7 +325,11 @@ export function FileExplorerPane({
                   ) : (
                     <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" />
                   )}
-                  <span>{isExpanded ? '收起文件夹' : '展开文件夹'}</span>
+                  <span>
+                    {isExpanded
+                      ? t('explorer.menu.collapseFolder')
+                      : t('explorer.menu.expandFolder')}
+                  </span>
                 </ContextMenu.Item>
 
                 {entry.hasIndexHtml && (
@@ -332,7 +338,7 @@ export function FileExplorerPane({
                     className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
                   >
                     <Globe className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                    <span>在浏览器中打开</span>
+                    <span>{t('explorer.menu.openInBrowser')}</span>
                   </ContextMenu.Item>
                 )}
 
@@ -347,7 +353,7 @@ export function FileExplorerPane({
                   className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
                 >
                   <FilePlus className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                  <span>在此新建文件</span>
+                  <span>{t('explorer.menu.newFileHere')}</span>
                 </ContextMenu.Item>
                 <ContextMenu.Item
                   onSelect={() => {
@@ -358,7 +364,7 @@ export function FileExplorerPane({
                   className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
                 >
                   <FolderPlus className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                  <span>在此新建文件夹</span>
+                  <span>{t('explorer.menu.newFolderHere')}</span>
                 </ContextMenu.Item>
 
                 <ContextMenu.Separator className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -368,21 +374,21 @@ export function FileExplorerPane({
                   className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
                 >
                   <Copy className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                  <span>复制文件夹地址</span>
+                  <span>{t('explorer.menu.copyFolderPath')}</span>
                 </ContextMenu.Item>
                 <ContextMenu.Item
                   onSelect={() => onSendEntryToCanvas(entry)}
                   className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
                 >
                   <PlusSquare className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                  <span>发送到画布建卡片</span>
+                  <span>{t('explorer.menu.sendToCanvas')}</span>
                 </ContextMenu.Item>
                 <ContextMenu.Item
                   onSelect={() => void window.workbench.showInFolder(entry.fullPath)}
                   className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
                 >
                   <FolderSearch className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                  <span>在资源管理器中显示</span>
+                  <span>{t('explorer.menu.showInFolder')}</span>
                 </ContextMenu.Item>
 
                 <ContextMenu.Separator className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -395,14 +401,14 @@ export function FileExplorerPane({
                   className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
                 >
                   <Pencil className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                  <span>重命名</span>
+                  <span>{t('common.rename')}</span>
                 </ContextMenu.Item>
                 <ContextMenu.Item
                   onSelect={() => void handleTrashEntry(entry)}
                   className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 text-[var(--edge-constrain)] outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
                 >
                   <Trash2 className="h-3.5 w-3.5 shrink-0 opacity-80" />
-                  <span>移至回收站</span>
+                  <span>{t('explorer.menu.trash')}</span>
                 </ContextMenu.Item>
               </ContextMenu.Content>
             </ContextMenu.Portal>
@@ -460,14 +466,14 @@ export function FileExplorerPane({
               className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
             >
               <FolderOpen className="h-3.5 w-3.5 shrink-0 opacity-70" />
-              <span>打开</span>
+              <span>{t('explorer.menu.open')}</span>
             </ContextMenu.Item>
             <ContextMenu.Item
               onSelect={() => handleOpenAsText(entry)}
               className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
             >
               <FileCode2 className="h-3.5 w-3.5 shrink-0 opacity-70" />
-              <span>打开成文本</span>
+              <span>{t('explorer.menu.openAsText')}</span>
             </ContextMenu.Item>
 
             {showExplicitBrowserOption && (
@@ -476,7 +482,7 @@ export function FileExplorerPane({
                 className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
               >
                 <Globe className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                <span>在浏览器中打开</span>
+                <span>{t('explorer.menu.openInBrowser')}</span>
               </ContextMenu.Item>
             )}
 
@@ -487,21 +493,21 @@ export function FileExplorerPane({
               className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
             >
               <Copy className="h-3.5 w-3.5 shrink-0 opacity-70" />
-              <span>复制文件地址</span>
+              <span>{t('explorer.menu.copyFilePath')}</span>
             </ContextMenu.Item>
             <ContextMenu.Item
               onSelect={() => onSendEntryToCanvas(entry)}
               className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
             >
               <PlusSquare className="h-3.5 w-3.5 shrink-0 opacity-70" />
-              <span>发送到画布建卡片</span>
+              <span>{t('explorer.menu.sendToCanvas')}</span>
             </ContextMenu.Item>
             <ContextMenu.Item
               onSelect={() => void window.workbench.showInFolder(entry.fullPath)}
               className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
             >
               <FolderSearch className="h-3.5 w-3.5 shrink-0 opacity-70" />
-              <span>在资源管理器中显示</span>
+              <span>{t('explorer.menu.showInFolder')}</span>
             </ContextMenu.Item>
 
             <ContextMenu.Separator className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -514,14 +520,14 @@ export function FileExplorerPane({
               className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
             >
               <Pencil className="h-3.5 w-3.5 shrink-0 opacity-70" />
-              <span>重命名</span>
+              <span>{t('common.rename')}</span>
             </ContextMenu.Item>
             <ContextMenu.Item
               onSelect={() => void handleTrashEntry(entry)}
               className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 text-[var(--edge-constrain)] outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
             >
               <Trash2 className="h-3.5 w-3.5 shrink-0 opacity-80" />
-              <span>移至回收站</span>
+              <span>{t('explorer.menu.trash')}</span>
             </ContextMenu.Item>
           </ContextMenu.Content>
         </ContextMenu.Portal>
@@ -539,13 +545,13 @@ export function FileExplorerPane({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="过滤工作区文件..."
+            placeholder={t('explorer.filterPlaceholder')}
             className="h-6.5 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-app)] pr-2 pl-7 text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none select-text"
           />
         </div>
         <button
           type="button"
-          title="新建文件"
+          title={t('explorer.newFileTip')}
           onClick={() => {
             setCreating({ kind: 'file' })
             setCreateDraft('')
@@ -556,7 +562,7 @@ export function FileExplorerPane({
         </button>
         <button
           type="button"
-          title="新建文件夹"
+          title={t('explorer.newFolderTip')}
           onClick={() => {
             setCreating({ kind: 'folder' })
             setCreateDraft('')
@@ -567,7 +573,7 @@ export function FileExplorerPane({
         </button>
         <button
           type="button"
-          title="刷新目录"
+          title={t('explorer.refreshTip')}
           onClick={() => void loadRoot()}
           className="flex h-6.5 w-6.5 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
         >
@@ -582,7 +588,9 @@ export function FileExplorerPane({
             type="text"
             value={createDraft}
             placeholder={
-              creating.kind === 'file' ? '输入文件名，回车创建...' : '输入文件夹名，回车创建...'
+              creating.kind === 'file'
+                ? t('explorer.createFilePlaceholder')
+                : t('explorer.createFolderPlaceholder')
             }
             onChange={(e) => setCreateDraft(e.target.value)}
             onBlur={() => void submitCreate()}
@@ -605,12 +613,16 @@ export function FileExplorerPane({
           searchResults.length > 0 ? (
             searchResults.map((entry) => renderEntryRow(entry, 0, true))
           ) : (
-            <div className="py-8 text-center text-xs text-[var(--text-muted)]">无匹配文件</div>
+            <div className="py-8 text-center text-xs text-[var(--text-muted)]">
+              {t('explorer.noMatches')}
+            </div>
           )
         ) : rootEntries.length > 0 ? (
           rootEntries.map((entry) => renderEntryRow(entry, 0))
         ) : (
-          <div className="py-8 text-center text-xs text-[var(--text-muted)]">工作区目录为空</div>
+          <div className="py-8 text-center text-xs text-[var(--text-muted)]">
+            {t('explorer.emptyWorkspace')}
+          </div>
         )}
       </div>
     </div>

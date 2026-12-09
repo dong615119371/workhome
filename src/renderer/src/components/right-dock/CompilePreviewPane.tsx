@@ -1,9 +1,26 @@
 import * as React from 'react'
 import { Check, Copy, History, Send, Settings, Terminal } from 'lucide-react'
-import { compileCanvasToMarkdown } from '@shared/compiler'
-import { DEFAULT_INJECTION_TEMPLATES, type CompiledSnapshotItem } from '@shared/types'
+import { compileCanvasDiffToMarkdown, compileCanvasToMarkdown } from '@shared/compiler'
+import { type CompiledSnapshotItem, type FeedScopeMode } from '@shared/types'
+import { getLocalizedInjectionTemplates } from '@shared/i18n'
 import { useWorkbenchStore } from '@/store/workbenchStore'
+import { formatDiffSummary, toCompileOptions } from '@/lib/compileFeed'
 import { Button } from '../ui/primitives'
+import { useT, type MessageKey } from '@/lib/i18n'
+
+const FEED_SCOPE_OPTIONS: {
+  id: FeedScopeMode
+  labelKey: MessageKey
+  titleKey: MessageKey
+}[] = [
+  { id: 'full', labelKey: 'preview.scope.full', titleKey: 'preview.scope.fullTitle' },
+  { id: 'diff', labelKey: 'preview.scope.diff', titleKey: 'preview.scope.diffTitle' },
+  {
+    id: 'selected',
+    labelKey: 'preview.scope.selected',
+    titleKey: 'preview.scope.selectedTitle'
+  }
+]
 
 interface CompilePreviewPaneProps {
   onFeedByFile: () => Promise<void>
@@ -14,31 +31,101 @@ export function CompilePreviewPane({
   onFeedByFile,
   onDirectInject
 }: CompilePreviewPaneProps): React.JSX.Element {
+  const { t, locale } = useT()
   const workspaceFolder = useWorkbenchStore((s) => s.workspaceFolder)
   const nodes = useWorkbenchStore((s) => s.nodes)
   const edges = useWorkbenchStore((s) => s.edges)
   const nextCid = useWorkbenchStore((s) => s.nextCid)
   const activeCanvasName = useWorkbenchStore((s) => s.activeCanvasName)
+  const activeCanvasPath = useWorkbenchStore((s) => s.activeCanvasPath)
+  const lastFedDocByCanvas = useWorkbenchStore((s) => s.lastFedDocByCanvas)
+  const clearFedDoc = useWorkbenchStore((s) => s.clearFedDoc)
   const settings = useWorkbenchStore((s) => s.settings)
   const updateSettings = useWorkbenchStore((s) => s.updateSettings)
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen)
   const openFilePreviewTab = useWorkbenchStore((s) => s.openFilePreviewTab)
   const getCurrentRawDoc = useWorkbenchStore((s) => s.getCurrentRawDoc)
 
+  const localizedTemplates = getLocalizedInjectionTemplates(locale)
   const [copied, setCopied] = React.useState(false)
   const [snapshots, setSnapshots] = React.useState<CompiledSnapshotItem[]>([])
   const [showHistory, setShowHistory] = React.useState(false)
 
-  const compiled = React.useMemo(
+  const scope = settings.feedScopeMode
+  const pathKey = activeCanvasPath?.replace(/\//g, '\\').toLowerCase() ?? ''
+  const prevDoc = pathKey ? lastFedDocByCanvas[pathKey] : undefined
+
+  const fullCompiled = React.useMemo(
     () =>
-      compileCanvasToMarkdown(getCurrentRawDoc(), {
-        canvasName: activeCanvasName,
-        mode: settings.compileMode,
-        maxBodyChars: settings.maxBodyChars
-      }),
+      compileCanvasToMarkdown(
+        getCurrentRawDoc(),
+        toCompileOptions(
+          { compileMode: settings.compileMode, maxBodyChars: settings.maxBodyChars },
+          activeCanvasName
+        )
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [nodes, edges, nextCid, activeCanvasName, settings.compileMode, settings.maxBodyChars]
   )
+
+  const preview = React.useMemo((): {
+    markdown: string
+    hint: string | null
+    isPlaceholder: boolean
+  } => {
+    const rawDoc = getCurrentRawDoc()
+    const options = toCompileOptions(
+      { compileMode: settings.compileMode, maxBodyChars: settings.maxBodyChars },
+      activeCanvasName
+    )
+    if (scope === 'selected') {
+      const selectedIds = nodes.filter((n) => n.selected).map((n) => n.id)
+      if (selectedIds.length === 0) {
+        return {
+          markdown: t('preview.selectFirst'),
+          hint: t('preview.scopeHint'),
+          isPlaceholder: true
+        }
+      }
+      return {
+        markdown: compileCanvasToMarkdown(rawDoc, {
+          ...options,
+          selectedNodeIds: selectedIds
+        }).markdown,
+        hint: t('preview.selectedHint', { count: selectedIds.length }),
+        isPlaceholder: false
+      }
+    }
+    if (scope === 'diff') {
+      if (!prevDoc) {
+        return {
+          markdown: fullCompiled.markdown,
+          hint: t('preview.noBaseline'),
+          isPlaceholder: false
+        }
+      }
+      const diff = compileCanvasDiffToMarkdown(prevDoc, rawDoc, options)
+      if (!diff.hasChanges) {
+        return { markdown: t('preview.noChanges'), hint: null, isPlaceholder: true }
+      }
+      return {
+        markdown: diff.markdown,
+        hint: formatDiffSummary(t, diff),
+        isPlaceholder: false
+      }
+    }
+    return { markdown: fullCompiled.markdown, hint: null, isPlaceholder: false }
+  }, [
+    activeCanvasName,
+    fullCompiled.markdown,
+    getCurrentRawDoc,
+    nodes,
+    prevDoc,
+    scope,
+    settings.compileMode,
+    settings.maxBodyChars,
+    t
+  ])
 
   React.useEffect(() => {
     if (!workspaceFolder || !showHistory) return
@@ -46,7 +133,8 @@ export function CompilePreviewPane({
   }, [workspaceFolder, showHistory])
 
   const handleCopy = async (): Promise<void> => {
-    await navigator.clipboard.writeText(compiled.markdown)
+    if (preview.isPlaceholder) return
+    await navigator.clipboard.writeText(preview.markdown)
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
   }
@@ -56,9 +144,19 @@ export function CompilePreviewPane({
       {/* Compact stats + history toggle */}
       <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/50 px-3 text-[11px] text-[var(--text-muted)]">
         <span className="truncate whitespace-nowrap">
-          {compiled.cardCount} 卡 · {compiled.edgeCount} 关系 ·{' '}
-          {compiled.topology === 'dag' ? '图拓扑' : compiled.topology === 'tree' ? '树状大纲' : '空白'}
-          {compiled.cycleEdgeCount > 0 ? ` · ${compiled.cycleEdgeCount} 环` : ''}
+          {t('preview.stats', {
+            cards: fullCompiled.cardCount,
+            edges: fullCompiled.edgeCount,
+            topology:
+              fullCompiled.topology === 'dag'
+                ? t('preview.topology.dag')
+                : fullCompiled.topology === 'tree'
+                  ? t('preview.topology.tree')
+                  : t('preview.topology.empty')
+          })}
+          {fullCompiled.cycleEdgeCount > 0
+            ? t('preview.cycles', { count: fullCompiled.cycleEdgeCount })
+            : ''}
         </span>
         <button
           type="button"
@@ -66,9 +164,49 @@ export function CompilePreviewPane({
           className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
         >
           <History className="h-3 w-3" />
-          <span>{showHistory ? '返回实时' : '历史快照'}</span>
+          <span>{showHistory ? t('preview.backLive') : t('preview.history')}</span>
         </button>
       </div>
+
+      {/* Compact 3-way feed scope selector */}
+      <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 text-[10.5px] text-[var(--text-muted)]">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="shrink-0 whitespace-nowrap">{t('preview.scopeLabel')}</span>
+          <div className="flex items-center gap-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-app)] p-0.5">
+            {FEED_SCOPE_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                title={t(opt.titleKey)}
+                onClick={() => updateSettings({ feedScopeMode: opt.id })}
+                className={`shrink-0 cursor-pointer whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] transition-colors ${
+                  scope === opt.id
+                    ? 'bg-[var(--bg-muted)] font-medium text-[var(--text-primary)]'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                {t(opt.labelKey)}
+              </button>
+            ))}
+          </div>
+        </div>
+        {scope === 'diff' && prevDoc && (
+          <button
+            type="button"
+            title={t('preview.resetBaselineTitle')}
+            onClick={() => activeCanvasPath && clearFedDoc(activeCanvasPath)}
+            className="shrink-0 cursor-pointer whitespace-nowrap rounded px-1.5 py-0.5 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            {t('preview.resetBaseline')}
+          </button>
+        )}
+      </div>
+
+      {preview.hint && (
+        <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/40 px-3 py-1 text-[10.5px] text-[var(--text-muted)]">
+          {preview.hint}
+        </div>
+      )}
 
       {/* Main preview or snapshot list */}
       <div className="flex-1 overflow-auto p-3.5">
@@ -94,12 +232,12 @@ export function CompilePreviewPane({
             </div>
           ) : (
             <div className="py-8 text-center text-xs text-[var(--text-muted)]">
-              暂无历史投喂快照
+              {t('preview.noSnapshots')}
             </div>
           )
         ) : (
           <pre className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-[var(--text-primary)] select-text">
-            {compiled.markdown}
+            {preview.markdown}
           </pre>
         )}
       </div>
@@ -108,7 +246,7 @@ export function CompilePreviewPane({
       <div className="shrink-0 space-y-2.5 border-t border-[var(--border-subtle)] px-3.5 py-2.5">
         <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
           <div className="flex items-center gap-1 overflow-x-auto">
-            {DEFAULT_INJECTION_TEMPLATES.map((tpl) => {
+            {localizedTemplates.map((tpl) => {
               const active = tpl.id === settings.injectionTemplateId
               return (
                 <button
@@ -134,30 +272,36 @@ export function CompilePreviewPane({
               onChange={(e) => updateSettings({ autoSubmitOnFeed: e.target.checked })}
               className="h-3 w-3 accent-[var(--accent)]"
             />
-            <span>自动回车</span>
+            <span>{t('preview.autoSubmit')}</span>
           </label>
         </div>
 
         <div className="flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1">
-            <Button variant="outline" size="xs" onClick={() => void handleCopy()}>
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={preview.isPlaceholder}
+              onClick={() => void handleCopy()}
+            >
               {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-              <span>{copied ? '已复制' : '复制'}</span>
+              <span>{copied ? t('preview.copied') : t('common.copy')}</span>
             </Button>
             <Button
               variant="ghost"
               size="xs"
-              title="直接单行写入终端，不落盘"
-              onClick={() => onDirectInject(compiled.markdown)}
+              disabled={preview.isPlaceholder}
+              title={t('preview.directInjectTitle')}
+              onClick={() => onDirectInject(preview.markdown)}
             >
               <Terminal className="h-3 w-3" />
-              <span>直注</span>
+              <span>{t('preview.directInject')}</span>
             </Button>
             <Button
               variant="ghost"
               size="icon"
               className="h-6 w-6"
-              title="编译与投喂设置"
+              title={t('preview.settingsTitle')}
               onClick={() => setSettingsOpen(true)}
             >
               <Settings className="h-3 w-3" />
@@ -166,7 +310,7 @@ export function CompilePreviewPane({
 
           <Button variant="primary" size="xs" onClick={() => void onFeedByFile()}>
             <Send className="h-3 w-3" />
-            <span>落盘投喂</span>
+            <span>{t('preview.feedToFile')}</span>
           </Button>
         </div>
       </div>

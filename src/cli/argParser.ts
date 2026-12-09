@@ -87,7 +87,7 @@ export function getNumberFlag(
   if (typeof v !== 'string') return undefined
   const n = Number(v)
   if (!Number.isFinite(n)) {
-    throw new Error(`参数 --${key} 需要数字，收到 "${v}"`)
+    throw new Error(`Flag --${key} expects a number, received "${v}"`)
   }
   return n
 }

@@ -25,11 +25,13 @@ import {
   type SmartSnapLockState
 } from '@shared/alignmentGuides'
 import { computeVisibleFitViewport } from '@shared/canvasLayout'
+import type { FeedScopeMode } from '@shared/types'
 import {
   useWorkbenchStore,
   type WorkbenchEdge,
   type WorkbenchNode
 } from '@/store/workbenchStore'
+import { useT } from '@/lib/i18n'
 
 const nodeTypes: NodeTypes = {
   card: CardNode
@@ -43,7 +45,7 @@ const GUIDE_ATTACH_PX = 5
 const GUIDE_DETACH_PX = 9
 
 interface CanvasViewProps {
-  onQuickFeed: () => Promise<void>
+  onQuickFeed: (scope?: FeedScopeMode) => Promise<void>
   insetLeft?: number
   insetRight?: number
 }
@@ -53,10 +55,14 @@ export function CanvasView({
   insetLeft = 0,
   insetRight = 0
 }: CanvasViewProps): React.JSX.Element {
+  const { t } = useT()
   const nodes = useWorkbenchStore((s) => s.nodes)
   const edges = useWorkbenchStore((s) => s.edges)
   const settings = useWorkbenchStore((s) => s.settings)
   const activeCanvasPath = useWorkbenchStore((s) => s.activeCanvasPath)
+  const activeCanvasName = useWorkbenchStore((s) => s.activeCanvasName)
+  const canvasBreadcrumbs = useWorkbenchStore((s) => s.canvasBreadcrumbs)
+  const navigateBreadcrumb = useWorkbenchStore((s) => s.navigateBreadcrumb)
   const focusNodeRequest = useWorkbenchStore((s) => s.focusNodeRequest)
 
   const onNodesChange = useWorkbenchStore((s) => s.onNodesChange)
@@ -407,6 +413,31 @@ export function CanvasView({
         )}
       </ReactFlow>
 
+      {/* Floating breadcrumb pill for nested .canvas sub-canvas navigation */}
+      {canvasBreadcrumbs.length > 0 && (
+        <div
+          style={{ left: insetLeft + 12 }}
+          className="pointer-events-auto absolute top-2.5 z-15 flex max-w-[62%] items-center gap-1 overflow-x-auto whitespace-nowrap rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)]/95 px-2 py-1 text-[11px] text-[var(--text-secondary)] shadow-xs"
+        >
+          {canvasBreadcrumbs.map((crumb, index) => (
+            <React.Fragment key={`${crumb.path}-${index}`}>
+              <button
+                type="button"
+                title={t('canvas.breadcrumbBack', { name: crumb.name })}
+                onClick={() => void navigateBreadcrumb(index)}
+                className="max-w-[140px] shrink-0 cursor-pointer truncate rounded px-1 py-0.5 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                {crumb.name}
+              </button>
+              <span className="shrink-0 text-[var(--text-muted)]">/</span>
+            </React.Fragment>
+          ))}
+          <span className="max-w-[160px] shrink-0 truncate rounded bg-[var(--bg-muted)] px-1 py-0.5 font-medium text-[var(--text-primary)]">
+            {activeCanvasName || t('canvas.current')}
+          </span>
+        </div>
+      )}
+
       {/* Crisp 1px smart alignment guide overlay in viewport coordinates */}
       {guides.length > 0 && <CanvasAlignmentGuides guides={guides} />}
 
@@ -417,12 +448,12 @@ export function CanvasView({
           className="pointer-events-none absolute inset-0 flex items-center justify-center transition-[padding] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
         >
           <div className="text-center text-xs leading-6 text-[var(--text-muted)]">
-            <p className="text-sm font-medium text-[var(--text-secondary)]">空白画布</p>
-            <p className="mt-1">
-              双击空白或点击底部「新建卡片」 · 按住 Shift 拉框多选 · 滚轮直接缩放
+            <p className="text-sm font-medium text-[var(--text-secondary)]">
+              {t('canvas.emptyTitle')}
             </p>
+            <p className="mt-1">{t('canvas.emptyHint')}</p>
             <p className="mt-0.5 font-mono text-[11px] opacity-75">
-              Ctrl+K 命令与搜索卡片 · Ctrl+, 设置
+              {t('canvas.emptyShortcuts')}
             </p>
           </div>
         </div>
@@ -432,6 +463,7 @@ export function CanvasView({
         insetLeft={insetLeft}
         insetRight={insetRight}
         onAddCardAtCenter={addCardAtCenter}
+        onQuickFeed={onQuickFeed}
         onZoomOut={() => void zoomOut({ duration: 200 })}
         onZoomTo100={() => void zoomTo(1, { duration: 220 })}
         onZoomIn={() => void zoomIn({ duration: 200 })}

@@ -1,5 +1,6 @@
 import type { StateCreator } from 'zustand'
 import type { Connection, Edge, EdgeChange, Node, NodeChange } from '@xyflow/react'
+import type { MessageKey } from '@shared/i18n'
 import type {
   AppMetaInfo,
   CanvasDoc,
@@ -22,6 +23,13 @@ export interface CardNodeData extends Record<string, unknown> {
   colorPreset: CardColorPreset
   collapsed?: boolean
   autoFocusTitle?: boolean
+  linkedCanvasFile?: string
+  /** Preserved Obsidian node kinds that are not `.canvas` sub-canvas links. */
+  rawNodeType?: 'file' | 'link'
+  /** Original `file` path for non-.canvas file nodes (images, PDFs, ...). */
+  rawFile?: string
+  /** Original `url` for JSON Canvas link nodes. */
+  rawUrl?: string
 }
 
 export interface SemanticEdgeData extends Record<string, unknown> {
@@ -34,21 +42,27 @@ export interface SemanticEdgeData extends Record<string, unknown> {
 export type WorkbenchNode = Node<CardNodeData, 'card'>
 export type WorkbenchEdge = Edge<SemanticEdgeData, 'semantic'>
 
+/** Static tabs store an i18n key so their titles re-localize instantly. */
+export interface LocalizedTabTitle {
+  titleKey?: MessageKey
+  titleParams?: Record<string, string | number>
+}
+
 export type RightTab =
-  | { id: string; type: 'newtab'; title: string }
-  | { id: string; type: 'terminal'; title: string }
-  | { id: string; type: 'files'; title: string }
-  | {
+  | ({ id: string; type: 'newtab'; title: string } & LocalizedTabTitle)
+  | ({ id: string; type: 'terminal'; title: string } & LocalizedTabTitle)
+  | ({ id: string; type: 'files'; title: string } & LocalizedTabTitle)
+  | ({
       id: string
       type: 'file-view'
       title: string
       filePath: string
       relPath: string
       forceRaw?: boolean
-    }
-  | { id: string; type: 'browser'; title: string; url: string }
-  | { id: string; type: 'compile'; title: string }
-  | { id: string; type: 'review'; title: string }
+    } & LocalizedTabTitle)
+  | ({ id: string; type: 'browser'; title: string; url: string } & LocalizedTabTitle)
+  | ({ id: string; type: 'compile'; title: string } & LocalizedTabTitle)
+  | ({ id: string; type: 'review'; title: string } & LocalizedTabTitle)
 
 export interface GraphSnapshot {
   nodes: WorkbenchNode[]
@@ -63,11 +77,14 @@ export interface CopiedCard {
   colorPreset: CardColorPreset
   width: number
   height: number
+  linkedCanvasFile?: string
 }
 
 export interface SaveController {
   scheduleSave: () => void
   cancelPendingSave: () => void
+  /** Monotonic edit revision — used to detect edits racing an in-flight save. */
+  getRevision: () => number
 }
 
 export interface WorkspaceSlice {
@@ -76,13 +93,23 @@ export interface WorkspaceSlice {
   activeCanvasPath: string | null
   activeCanvasName: string
   saveState: 'saved' | 'saving' | 'dirty'
+  canvasBreadcrumbs: { path: string; name: string }[]
+  lastFedDocByCanvas: Record<string, CanvasDoc>
 
   initWorkspace: () => Promise<void>
   selectWorkspaceFolder: () => Promise<void>
   refreshCanvases: () => Promise<void>
   syncAfterFileSystemMutation: (removedOrMovedPath?: string) => Promise<void>
   handleExternalFsChange: (event: WorkspaceExternalChangeEvent) => Promise<void>
-  openCanvas: (filePath: string, opts?: { skipSaveCurrent?: boolean }) => Promise<void>
+  openCanvas: (
+    filePath: string,
+    opts?: { skipSaveCurrent?: boolean; preserveBreadcrumbs?: boolean }
+  ) => Promise<void>
+  openLinkedCanvas: (fileRef: string) => Promise<void>
+  navigateBreadcrumb: (index: number) => Promise<void>
+  createSubCanvasLinkCard: (x: number, y: number, name: string) => Promise<void>
+  recordFedDoc: (canvasPath: string, doc: CanvasDoc) => void
+  clearFedDoc: (canvasPath: string) => void
   createCanvas: (name: string) => Promise<void>
   renameCanvas: (filePath: string, newName: string) => Promise<void>
   duplicateCanvas: (filePath: string) => Promise<void>
@@ -109,7 +136,13 @@ export interface CanvasSlice {
   addCardAt: (
     x: number,
     y: number,
-    initial?: { title?: string; body?: string; cidPrefix?: string }
+    initial?: {
+      title?: string
+      body?: string
+      cidPrefix?: string
+      linkedCanvasFile?: string
+      colorPreset?: CardColorPreset
+    }
   ) => string
   updateCardData: (id: string, patch: Partial<CardNodeData>) => void
   renameCardCid: (id: string, rawCid: string) => { ok: boolean; error?: string; cid?: string }

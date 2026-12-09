@@ -7,6 +7,7 @@ import {
   Copy,
   CopyPlus,
   Eye,
+  FolderPlus,
   Hash,
   Maximize2,
   Pencil,
@@ -15,10 +16,12 @@ import {
   Trash2,
   Unlink
 } from 'lucide-react'
+import type { FeedScopeMode } from '@shared/types'
 import { CARD_COLOR_PRESETS } from '../CardNode'
 import { EDGE_COLOR_PRESETS, EDGE_STROKE_PATTERNS } from './CanvasEdgeMarkers'
 import { useWorkbenchStore } from '@/store/workbenchStore'
 import { cn } from '@/lib/utils'
+import { useT } from '@/lib/i18n'
 
 export type CanvasContextTarget =
   | { type: 'pane'; clientX: number; clientY: number; flowX: number; flowY: number }
@@ -28,7 +31,7 @@ export type CanvasContextTarget =
 interface CanvasContextMenuProps {
   target: CanvasContextTarget | null
   onClose: () => void
-  onQuickFeed: () => Promise<void>
+  onQuickFeed: (scope?: FeedScopeMode) => Promise<void>
   onFitView: () => void
   onZoomTo100: () => void
 }
@@ -40,11 +43,15 @@ export function CanvasContextMenu({
   onFitView,
   onZoomTo100
 }: CanvasContextMenuProps): React.JSX.Element | null {
+  const { t } = useT()
   const nodes = useWorkbenchStore((s) => s.nodes)
   const edges = useWorkbenchStore((s) => s.edges)
   const hasClipboard = useWorkbenchStore((s) => s.clipboardCard !== null)
+  const selectedCount = useWorkbenchStore((s) => s.nodes.filter((n) => n.selected).length)
+  const canvases = useWorkbenchStore((s) => s.canvases)
 
   const addCardAt = useWorkbenchStore((s) => s.addCardAt)
+  const createSubCanvasLinkCard = useWorkbenchStore((s) => s.createSubCanvasLinkCard)
   const updateCardData = useWorkbenchStore((s) => s.updateCardData)
   const deleteNode = useWorkbenchStore((s) => s.deleteNode)
   const disconnectNode = useWorkbenchStore((s) => s.disconnectNode)
@@ -76,7 +83,7 @@ export function CanvasContextMenu({
   const menuPosition = React.useMemo(() => {
     if (!target) return { left: 0, top: 0 }
     const menuW = 224
-    const menuH = target.type === 'node' ? 310 : target.type === 'edge' ? 240 : 220
+    const menuH = target.type === 'node' ? 360 : target.type === 'edge' ? 240 : 300
     const left = Math.min(target.clientX, window.innerWidth - menuW - 8)
     const top = Math.min(target.clientY, window.innerHeight - menuH - 8)
     return { left: Math.max(8, left), top: Math.max(8, top) }
@@ -105,39 +112,59 @@ export function CanvasContextMenu({
         <>
           <MenuItem
             icon={<Plus className="h-3.5 w-3.5" />}
-            label="在此新建卡片"
+            label={t('canvas.menu.newCardHere')}
             onClick={() => runMenuAction(() => addCardAt(target.flowX - 130, target.flowY - 44))}
+          />
+          <MenuItem
+            icon={<FolderPlus className="h-3.5 w-3.5" />}
+            label={t('canvas.menu.newSubCanvas')}
+            onClick={() =>
+              runMenuAction(() =>
+                createSubCanvasLinkCard(
+                  target.flowX - 130,
+                  target.flowY - 44,
+                  t('canvas.subCanvasDefault', { count: canvases.length + 1 })
+                )
+              )
+            }
           />
           {hasClipboard && (
             <MenuItem
               icon={<ClipboardPaste className="h-3.5 w-3.5" />}
-              label="在此粘贴卡片"
+              label={t('canvas.menu.pasteCardHere')}
               onClick={() =>
                 runMenuAction(() => pasteCardAt(target.flowX - 130, target.flowY - 44))
               }
             />
           )}
+          {selectedCount > 0 && (
+            <MenuItem
+              icon={<Send className="h-3.5 w-3.5" />}
+              label={t('canvas.feedSelected', { count: selectedCount })}
+              onClick={() => runMenuAction(() => onQuickFeed('selected'))}
+            />
+          )}
           <MenuDivider />
           <MenuItem
             icon={<Maximize2 className="h-3.5 w-3.5" />}
-            label="适应全部卡片"
+            label={t('canvas.menu.fitAll')}
             onClick={() => runMenuAction(onFitView)}
           />
           <MenuItem
             icon={<span className="w-3.5 text-center font-mono text-[10px]">1:1</span>}
-            label="重置缩放 100%"
+            label={t('canvas.menu.zoom100')}
             shortcut="Ctrl+0"
             onClick={() => runMenuAction(onZoomTo100)}
           />
           <MenuDivider />
           <MenuItem
             icon={<Eye className="h-3.5 w-3.5" />}
-            label="预览编译 Markdown"
+            label={t('canvas.menu.previewCompile')}
             onClick={() => runMenuAction(() => setCompileSheetOpen(true))}
           />
           <MenuItem
             icon={<Send className="h-3.5 w-3.5" />}
-            label="一键投喂终端"
+            label={t('canvas.menu.feedTerminal')}
             shortcut="Ctrl+↵"
             onClick={() => runMenuAction(onQuickFeed)}
           />
@@ -147,16 +174,16 @@ export function CanvasContextMenu({
       {target.type === 'node' && targetNode && (
         <>
           <div className="whitespace-nowrap px-2.5 py-1 font-mono text-[10.5px] text-[var(--text-muted)]">
-            卡片 [{targetNode.data.cid}]
+            {t('canvas.cardHeader', { cid: targetNode.data.cid })}
           </div>
           <MenuItem
             icon={<Pencil className="h-3.5 w-3.5" />}
-            label="编辑正文"
+            label={t('canvas.menu.editBody')}
             onClick={() => runMenuAction(() => setEditingBodyNodeId(targetNode.id))}
           />
           <MenuItem
             icon={<Hash className="h-3.5 w-3.5" />}
-            label="修改编号 (A0–Z999)"
+            label={t('canvas.menu.editCid')}
             onClick={() => runMenuAction(() => setEditingCidNodeId(targetNode.id))}
           />
           <MenuItem
@@ -167,7 +194,9 @@ export function CanvasContextMenu({
                 <ChevronUp className="h-3.5 w-3.5" />
               )
             }
-            label={targetNode.data.collapsed ? '展开卡片' : '折叠为标题'}
+            label={
+              targetNode.data.collapsed ? t('canvas.menu.expandCard') : t('canvas.menu.collapseCard')
+            }
             onClick={() =>
               runMenuAction(() =>
                 updateCardData(targetNode.id, { collapsed: !targetNode.data.collapsed })
@@ -176,23 +205,32 @@ export function CanvasContextMenu({
           />
           <MenuItem
             icon={<Copy className="h-3.5 w-3.5" />}
-            label="复制卡片"
+            label={t('canvas.menu.copyCard')}
             onClick={() => runMenuAction(() => copyNode(targetNode.id))}
           />
           <MenuItem
             icon={<CopyPlus className="h-3.5 w-3.5" />}
-            label="就地克隆"
+            label={t('canvas.menu.cloneCard')}
             onClick={() => runMenuAction(() => duplicateNode(targetNode.id))}
           />
+          {selectedCount > 0 && (
+            <MenuItem
+              icon={<Send className="h-3.5 w-3.5" />}
+              label={t('canvas.feedSelected', { count: selectedCount })}
+              onClick={() => runMenuAction(() => onQuickFeed('selected'))}
+            />
+          )}
           <MenuDivider />
           <div className="flex items-center justify-between gap-3 whitespace-nowrap px-2.5 py-1.5">
-            <span className="text-[11px] text-[var(--text-muted)]">色标</span>
+            <span className="text-[11px] text-[var(--text-muted)]">
+              {t('canvas.menu.cardColor')}
+            </span>
             <div className="flex items-center gap-1.5">
               {CARD_COLOR_PRESETS.map((c) => (
                 <button
                   key={c.id}
                   type="button"
-                  title={c.label}
+                  title={t(c.labelKey)}
                   onClick={() =>
                     runMenuAction(() => updateCardData(targetNode.id, { colorPreset: c.id }))
                   }
@@ -213,12 +251,12 @@ export function CanvasContextMenu({
           <MenuDivider />
           <MenuItem
             icon={<Unlink className="h-3.5 w-3.5" />}
-            label="断开全部连线"
+            label={t('canvas.menu.disconnectAll')}
             onClick={() => runMenuAction(() => disconnectNode(targetNode.id))}
           />
           <MenuItem
             icon={<Trash2 className="h-3.5 w-3.5" />}
-            label="删除卡片"
+            label={t('canvas.menu.deleteCard')}
             danger
             onClick={() => runMenuAction(() => deleteNode(targetNode.id))}
           />
@@ -229,23 +267,25 @@ export function CanvasContextMenu({
         <>
           <MenuItem
             icon={<Pencil className="h-3.5 w-3.5" />}
-            label="编辑关系说明"
+            label={t('canvas.menu.editRelation')}
             onClick={() => runMenuAction(() => setActiveEdgeId(targetEdge.id))}
           />
           <MenuItem
             icon={<ArrowLeftRight className="h-3.5 w-3.5" />}
-            label="反转箭头方向"
+            label={t('canvas.menu.reverseArrow')}
             onClick={() => runMenuAction(() => reverseEdge(targetEdge.id))}
           />
           <MenuDivider />
           <div className="flex items-center justify-between gap-3 whitespace-nowrap px-2.5 py-1.5">
-            <span className="text-[11px] text-[var(--text-muted)]">线色</span>
+            <span className="text-[11px] text-[var(--text-muted)]">
+              {t('canvas.menu.edgeColor')}
+            </span>
             <div className="flex items-center gap-1.5">
               {EDGE_COLOR_PRESETS.map((c) => (
                 <button
                   key={c.id}
                   type="button"
-                  title={c.label}
+                  title={t(c.labelKey)}
                   onClick={() =>
                     runMenuAction(() => updateEdgeData(targetEdge.id, { colorPreset: c.id }))
                   }
@@ -264,7 +304,9 @@ export function CanvasContextMenu({
             </div>
           </div>
           <div className="flex items-center justify-between gap-3 whitespace-nowrap px-2.5 py-1">
-            <span className="text-[11px] text-[var(--text-muted)]">线型</span>
+            <span className="text-[11px] text-[var(--text-muted)]">
+              {t('canvas.menu.edgePattern')}
+            </span>
             <div className="flex items-center gap-1">
               {EDGE_STROKE_PATTERNS.map((p) => (
                 <button
@@ -280,7 +322,7 @@ export function CanvasContextMenu({
                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                   )}
                 >
-                  {p.label}
+                  {t(p.labelKey)}
                 </button>
               ))}
             </div>
@@ -288,7 +330,7 @@ export function CanvasContextMenu({
           <MenuDivider />
           <MenuItem
             icon={<Trash2 className="h-3.5 w-3.5" />}
-            label="删除连线"
+            label={t('canvas.menu.deleteEdge')}
             danger
             onClick={() => runMenuAction(() => deleteEdge(targetEdge.id))}
           />

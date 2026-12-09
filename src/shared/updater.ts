@@ -195,7 +195,7 @@ export function buildUpdateCheckFromRelease(
       currentVersion,
       repoSlug,
       checkedAt,
-      message: '未检测到有效发布标签'
+      message: 'No valid release tag found'
     }
   }
 
@@ -223,7 +223,7 @@ export function buildUpdateCheckFromRelease(
     repoSlug,
     checkedAt,
     release,
-    message: hasUpdate ? `发现新版本 v${version}` : `当前已是最新版本 (v${currentVersion})`
+    message: hasUpdate ? `New version v${version} available` : `Already up to date (v${currentVersion})`
   }
 }
 

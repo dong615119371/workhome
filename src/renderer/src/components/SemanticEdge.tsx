@@ -16,6 +16,7 @@ import {
 } from '@/store/workbenchStore'
 import { isImeEvent } from '@/lib/ime'
 import { cn } from '@/lib/utils'
+import { useT } from '@/lib/i18n'
 import {
   EDGE_COLOR_PRESETS,
   EDGE_STROKE_PATTERNS,
@@ -35,6 +36,7 @@ export const SemanticEdge = React.memo(function SemanticEdge({
   data,
   selected
 }: EdgeProps<WorkbenchEdge>): React.JSX.Element | null {
+  const { t } = useT()
   const flowNodes = useNodes<WorkbenchNode>()
   const allEdges = useWorkbenchStore((s) => s.edges)
   const edgeStyle = useWorkbenchStore((s) => s.settings.edgeStyle)
@@ -213,7 +215,7 @@ export const SemanticEdge = React.memo(function SemanticEdge({
                 ref={labelInputRef}
                 type="text"
                 value={labelDraft}
-                placeholder="写明关系..."
+                placeholder={t('edge.labelPlaceholder')}
                 onChange={(e) => {
                   const val = e.target.value
                   setLabelDraft(val)
@@ -256,7 +258,7 @@ export const SemanticEdge = React.memo(function SemanticEdge({
               <div ref={stylePopoverRef} className="relative flex items-center">
                 <button
                   type="button"
-                  title="连线颜色与线型（仅视觉展示）"
+                  title={t('edge.tip.style')}
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation()
@@ -287,7 +289,7 @@ export const SemanticEdge = React.memo(function SemanticEdge({
                         <button
                           key={c.id}
                           type="button"
-                          title={c.label}
+                          title={t(c.labelKey)}
                           onClick={() => updateEdgeData(id, { colorPreset: c.id })}
                           className={cn(
                             'h-4 w-4 shrink-0 cursor-pointer rounded-full border transition-transform duration-150 hover:scale-115',
@@ -318,7 +320,7 @@ export const SemanticEdge = React.memo(function SemanticEdge({
                               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                           )}
                         >
-                          {p.label}
+                          {t(p.labelKey)}
                         </button>
                       ))}
                     </div>
@@ -328,7 +330,7 @@ export const SemanticEdge = React.memo(function SemanticEdge({
 
               <button
                 type="button"
-                title="反转方向"
+                title={t('edge.tip.reverse')}
                 onClick={() => reverseEdge(id)}
                 className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
@@ -337,7 +339,7 @@ export const SemanticEdge = React.memo(function SemanticEdge({
 
               <button
                 type="button"
-                title="删除连线"
+                title={t('edge.tip.delete')}
                 onClick={() => deleteEdge(id)}
                 className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--edge-constrain)]"
               >
@@ -366,7 +368,7 @@ export const SemanticEdge = React.memo(function SemanticEdge({
               }}
               className="flex cursor-pointer items-center whitespace-nowrap rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 px-2 py-0.5 text-[10.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
             >
-              写关系
+              {t('edge.writeLabel')}
             </button>
           ) : null}
         </div>

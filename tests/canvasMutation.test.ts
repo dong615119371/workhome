@@ -126,25 +126,25 @@ describe('canvasLayout & canvasMutation', () => {
 
     expect(() =>
       appendSubgraphToDoc(base, { cards: [{ cid: 'C1', title: '覆盖尝试' }] })
-    ).toThrow('已存在')
+    ).toThrow('already exists')
 
     expect(() =>
       appendSubgraphToDoc(base, {
         cards: [{ title: '非法色标', color: 'neon-pink' as never }]
       })
-    ).toThrow('无效卡片色标')
+    ).toThrow('Invalid card color')
 
     expect(() =>
       appendSubgraphToDoc(base, {
         edges: [{ from: 'C1', to: 'Z99', label: '断链' }]
       })
-    ).toThrow('未找到卡片')
+    ).toThrow('not found')
 
     expect(() =>
       appendSubgraphToDoc(base, {
         edges: [{ from: 'C1', to: 'C1', label: '自环' }]
       })
-    ).toThrow('自环')
+    ).toThrow('Self-loop')
   })
 
   it('places a single card cleanly near a target card without colliding with existing cards', () => {

@@ -8,7 +8,8 @@ import {
   allocateNextCid,
   compareCardCid,
   extractNodeTitleAndBody,
-  normalizeCardCid
+  normalizeCardCid,
+  type LegacyEdgeKind
 } from './types'
 
 interface NormalizedNode {
@@ -26,12 +27,23 @@ interface NormalizedEdge {
   label: string
 }
 
+/** English structural labels for legacy edge kinds (user labels always win). */
+const LEGACY_EDGE_KIND_TEXT: Record<LegacyEdgeKind, string> = {
+  flow: '',
+  contains: 'contains',
+  constrain: 'constrain',
+  conflict: 'conflict',
+  reference: 'reference'
+}
+
 function resolveEdgeLabel(e: CanvasEdgeRaw): string {
   const rawLabel = (e.label ?? '').trim()
   if (rawLabel) return rawLabel
   const legacyKind = e['x-wb']?.kind
-  if (legacyKind && LEGACY_KIND_LABEL[legacyKind]) {
-    return LEGACY_KIND_LABEL[legacyKind]
+  if (legacyKind) {
+    const mapped = LEGACY_EDGE_KIND_TEXT[legacyKind]
+    if (mapped) return mapped
+    return LEGACY_KIND_LABEL[legacyKind] ?? ''
   }
   return ''
 }
@@ -70,7 +82,7 @@ function normalizeDoc(doc: CanvasDoc): {
       title ||
       (n.type === 'file' && n.file ? n.file : '') ||
       (n.type === 'link' && n.url ? n.url : '') ||
-      '(未命名卡片)'
+      '(Untitled)'
 
     return {
       id: n.id,
@@ -122,14 +134,17 @@ function normalizeDoc(doc: CanvasDoc): {
 function truncateBody(body: string, maxChars: number): string {
   if (maxChars <= 0 || body.length <= maxChars) return body
   const omitted = body.length - maxChars
-  return `${body.slice(0, maxChars).trimEnd()}…（省略${omitted}字）`
+  return `${body.slice(0, maxChars).trimEnd()}… (truncated ${omitted} chars)`
 }
 
-function indentMultiline(text: string, prefix: string): string {
-  return text
-    .split('\n')
-    .map((line) => `${prefix}${line}`)
-    .join('\n')
+/**
+ * Wrap every line of a (possibly multi-line) card body in a Markdown blockquote
+ * so user-authored `- `, `# `, `(xxx)` markers can never break the outer outline
+ * indentation or the card heading hierarchy. Empty lines become a bare `>`.
+ */
+function quoteMultiline(text: string, indent = ''): string[] {
+  const marker = `${indent}>`
+  return text.split('\n').map((line) => (line.trim() === '' ? marker : `${marker} ${line}`))
 }
 
 function escapeMermaidLabel(raw: string): string {
@@ -324,7 +339,7 @@ function renderPureTreeComponent(
     const tagSuffix = node.tag ? ` #${node.tag}` : ''
     lines.push(`${indent}- ${relPrefix}[${node.cid}] ${node.title}${tagSuffix}`)
     if (node.body) {
-      lines.push(indentMultiline(truncateBody(node.body, maxBodyChars), `${indent}  `))
+      lines.push(...quoteMultiline(truncateBody(node.body, maxBodyChars), `${indent}  `))
     }
     for (const edge of outEdges.get(nodeId) ?? []) {
       walk(edge.to, depth + 1, edge.label)
@@ -345,7 +360,7 @@ function renderMermaidOverview(
   components.forEach((comp, idx) => {
     const indent = multi ? '    ' : '  '
     if (multi) {
-      lines.push(`  subgraph G${idx + 1}["脉络 ${idx + 1}"]`)
+      lines.push(`  subgraph G${idx + 1}["Flow ${idx + 1}"]`)
     }
     const orderedNodes = orderNodesLayered(comp.nodes, comp.edges, comp.cycleEdgeIds)
     const declared = new Set<string>()
@@ -369,8 +384,8 @@ function renderMermaidOverview(
         const isCycle = comp.cycleEdgeIds.has(e.id)
         const notes: string[] = []
         if (e.label) notes.push(escapeMermaidLabel(e.label))
-        if (isCycle) notes.push('环路回边')
-        const arrow = notes.length > 0 ? `-->|${notes.join('；')}|` : '-->'
+        if (isCycle) notes.push('cycle back-edge')
+        const arrow = notes.length > 0 ? `-->|${notes.join('; ')}|` : '-->'
         lines.push(`${indent}${fmtNode(e.from)} ${arrow} ${fmtNode(e.to)}`)
       }
     }
@@ -393,8 +408,8 @@ function formatIncidentEdgeRef(
   const base = verbose ? `[${target.cid}] ${target.title}` : `[${target.cid}]`
   const notes: string[] = []
   if (edge.label) notes.push(edge.label)
-  if (isCycle) notes.push('环路回边')
-  return notes.length > 0 ? `${base}（${notes.join('；')}）` : base
+  if (isCycle) notes.push('cycle back-edge')
+  return notes.length > 0 ? `${base} (${notes.join('; ')})` : base
 }
 
 function renderDagCardSections(
@@ -421,7 +436,7 @@ function renderDagCardSections(
     const ordered = orderNodesLayered(comp.nodes, comp.edges, comp.cycleEdgeIds)
     const compLines: string[] = []
     if (multi) {
-      compLines.push(`### 脉络 ${idx + 1}`)
+      compLines.push(`### Flow ${idx + 1}`)
     }
 
     const headingPrefix = multi ? '####' : '###'
@@ -450,7 +465,7 @@ function renderDagCardSections(
       }
 
       if (node.body) {
-        cardLines.push(truncateBody(node.body, maxBodyChars))
+        cardLines.push(...quoteMultiline(truncateBody(node.body, maxBodyChars)))
       }
 
       compLines.push(cardLines.join('\n'))
@@ -466,6 +481,16 @@ export interface CompileOptions {
   canvasName?: string
   maxBodyChars?: number
   mode?: CompileMode
+  selectedNodeIds?: Iterable<string>
+}
+
+export interface CompileDiffResult {
+  markdown: string
+  hasChanges: boolean
+  addedCount: number
+  updatedCount: number
+  removedCount: number
+  edgeDeltaCount: number
 }
 
 export function compileCanvasToMarkdown(
@@ -475,7 +500,18 @@ export function compileCanvasToMarkdown(
   const maxBodyChars = options.maxBodyChars ?? 1200
   const mode: CompileMode = options.mode ?? 'concise'
   const verbose = mode === 'verbose'
-  const { nodes, nodeById, edges } = normalizeDoc(doc)
+  const full = normalizeDoc(doc)
+
+  // Selection is normalized against the FULL doc first so CIDs stay globally stable.
+  const selected = options.selectedNodeIds ? new Set(options.selectedNodeIds) : null
+  const partial = Boolean(selected && selected.size > 0)
+  const nodes = partial ? full.nodes.filter((n) => selected!.has(n.id)) : full.nodes
+  const edges = partial
+    ? full.edges.filter((e) => selected!.has(e.from) && selected!.has(e.to))
+    : full.edges
+  const nodeById = partial
+    ? new Map<string, NormalizedNode>(nodes.map((n) => [n.id, n]))
+    : full.nodeById
 
   const connectedIds = new Set<string>()
   for (const e of edges) {
@@ -492,17 +528,22 @@ export function compileCanvasToMarkdown(
   const topology: CompileResult['topology'] =
     nodes.length === 0 ? 'empty' : connectedNodes.length === 0 || allPureTrees ? 'tree' : 'dag'
 
-  const title = options.canvasName?.trim() || '画布'
+  const title = options.canvasName?.trim() || 'Canvas'
+  const heading = partial ? `# ${title} (Selection: ${nodes.length} cards)` : `# ${title}`
   const sections: string[] = []
 
   if (verbose) {
     const topoLabel =
-      topology === 'dag' ? '图拓扑（含并行/汇聚）' : topology === 'tree' ? '树状大纲' : '空白'
+      topology === 'dag'
+        ? 'DAG (parallel/converging)'
+        : topology === 'tree'
+          ? 'Tree outline'
+          : 'Empty'
     sections.push(
-      `# ${title}\n> ${nodes.length} 张卡片 · ${edges.length} 条关系 · ${components.length} 组脉络 · ${topoLabel}`
+      `${heading}\n> ${nodes.length} cards · ${edges.length} edges · ${components.length} flows · ${topoLabel}`
     )
   } else {
-    sections.push(`# ${title}`)
+    sections.push(heading)
   }
 
   if (components.length > 0) {
@@ -512,7 +553,7 @@ export function compileCanvasToMarkdown(
       } else {
         components.forEach((comp, idx) => {
           sections.push(
-            `## 脉络 ${idx + 1}\n${renderPureTreeComponent(comp, nodeById, maxBodyChars)}`
+            `## Flow ${idx + 1}\n${renderPureTreeComponent(comp, nodeById, maxBodyChars)}`
           )
         })
       }
@@ -520,17 +561,15 @@ export function compileCanvasToMarkdown(
         const relLines = edges.map((e) => {
           const f = nodeById.get(e.from)!
           const t = nodeById.get(e.to)!
-          const suffix = e.label ? `：${e.label}` : ''
+          const suffix = e.label ? `: ${e.label}` : ''
           return `- [${f.cid}] ${f.title} → [${t.cid}] ${t.title}${suffix}`
         })
-        sections.push(`## 关系\n${relLines.join('\n')}`)
+        sections.push(`## Relations\n${relLines.join('\n')}`)
       }
     } else {
       // Adaptive DAG / parallel-branch mode: Mermaid topology header + layered cards with incident neighborhood
-      sections.push(`## 结构总览\n${renderMermaidOverview(components, nodeById)}`)
-      sections.push(
-        `## 卡片内容\n${renderDagCardSections(components, nodeById, maxBodyChars, verbose)}`
-      )
+      sections.push(`## Structure\n${renderMermaidOverview(components, nodeById)}`)
+      sections.push(`## Cards\n${renderDagCardSections(components, nodeById, maxBodyChars, verbose)}`)
     }
   }
 
@@ -540,14 +579,14 @@ export function compileCanvasToMarkdown(
       const tag = node.tag ? ` #${node.tag}` : ''
       isoLines.push(`- [${node.cid}] ${node.title}${tag}`)
       if (node.body) {
-        isoLines.push(indentMultiline(truncateBody(node.body, maxBodyChars), '  '))
+        isoLines.push(...quoteMultiline(truncateBody(node.body, maxBodyChars)))
       }
     }
-    sections.push(`## 未连接\n${isoLines.join('\n')}`)
+    sections.push(`## Unconnected\n${isoLines.join('\n')}`)
   }
 
   if (nodes.length === 0) {
-    sections.push('（空白画布）')
+    sections.push('(empty canvas)')
   }
 
   return {
@@ -558,5 +597,162 @@ export function compileCanvasToMarkdown(
     cycleEdgeCount: totalCycleEdges,
     componentCount: components.length,
     topology
+  }
+}
+
+function formatDiffIncidentRef(target: NormalizedNode, edge: NormalizedEdge): string {
+  return edge.label ? `[${target.cid}] (${edge.label})` : `[${target.cid}]`
+}
+
+function renderDiffCard(
+  node: NormalizedNode,
+  edges: NormalizedEdge[],
+  nodeById: Map<string, NormalizedNode>,
+  maxBodyChars: number
+): string {
+  const lines: string[] = [`### [${node.cid}] ${node.title}${node.tag ? ` #${node.tag}` : ''}`]
+
+  const incoming = edges.filter((e) => e.to === node.id)
+  const outgoing = edges.filter((e) => e.from === node.id)
+  const parts: string[] = []
+  if (incoming.length > 0) {
+    parts.push(
+      `← ${incoming.map((e) => formatDiffIncidentRef(nodeById.get(e.from)!, e)).join(', ')}`
+    )
+  }
+  if (outgoing.length > 0) {
+    parts.push(
+      `→ ${outgoing.map((e) => formatDiffIncidentRef(nodeById.get(e.to)!, e)).join(', ')}`
+    )
+  }
+  if (parts.length > 0) lines.push(parts.join(' | '))
+
+  if (node.body) {
+    lines.push(...quoteMultiline(truncateBody(node.body, maxBodyChars)))
+  }
+
+  return lines.join('\n')
+}
+
+function edgeSignature(fromCid: string, toCid: string, label: string): string {
+  return `${fromCid}::${toCid}::${label}`
+}
+
+export function compileCanvasDiffToMarkdown(
+  prevDoc: CanvasDoc,
+  nextDoc: CanvasDoc,
+  options: CompileOptions = {}
+): CompileDiffResult {
+  const maxBodyChars = options.maxBodyChars ?? 1200
+  const title = options.canvasName?.trim() || 'Canvas'
+  const prev = normalizeDoc(prevDoc)
+  const next = normalizeDoc(nextDoc)
+
+  const prevById = new Map<string, NormalizedNode>(prev.nodes.map((n) => [n.id, n]))
+  const prevByCid = new Map<string, NormalizedNode>(prev.nodes.map((n) => [n.cid, n]))
+  const matchedPrev = new Set<NormalizedNode>()
+  const added: NormalizedNode[] = []
+  const updated: NormalizedNode[] = []
+
+  for (const node of next.nodes) {
+    const before = prevById.get(node.id) ?? prevByCid.get(node.cid)
+    if (!before) {
+      added.push(node)
+      continue
+    }
+    matchedPrev.add(before)
+    if (
+      before.cid !== node.cid ||
+      before.title !== node.title ||
+      before.body !== node.body ||
+      before.tag !== node.tag
+    ) {
+      updated.push(node)
+    }
+  }
+
+  const removed = prev.nodes.filter((n) => !matchedPrev.has(n))
+
+  const prevCidById = new Map<string, string>(prev.nodes.map((n) => [n.id, n.cid]))
+  const nextCidById = new Map<string, string>(next.nodes.map((n) => [n.id, n.cid]))
+  const prevSignatures = new Set<string>(
+    prev.edges.map((e) =>
+      edgeSignature(prevCidById.get(e.from)!, prevCidById.get(e.to)!, e.label)
+    )
+  )
+  const nextSignatures = new Set<string>(
+    next.edges.map((e) =>
+      edgeSignature(nextCidById.get(e.from)!, nextCidById.get(e.to)!, e.label)
+    )
+  )
+  const addedEdges = next.edges.filter(
+    (e) => !prevSignatures.has(edgeSignature(nextCidById.get(e.from)!, nextCidById.get(e.to)!, e.label))
+  )
+  const removedEdges = prev.edges.filter(
+    (e) => !nextSignatures.has(edgeSignature(prevCidById.get(e.from)!, prevCidById.get(e.to)!, e.label))
+  )
+
+  const edgeDeltaCount = addedEdges.length + removedEdges.length
+  const hasChanges =
+    added.length > 0 || updated.length > 0 || removed.length > 0 || edgeDeltaCount > 0
+
+  if (!hasChanges) {
+    return {
+      markdown: `# ${title} (Incremental Diff)\n\n(no changes since last feed)\n`,
+      hasChanges: false,
+      addedCount: 0,
+      updatedCount: 0,
+      removedCount: 0,
+      edgeDeltaCount: 0
+    }
+  }
+
+  const lines: string[] = [
+    `# ${title} (Incremental Diff)`,
+    `> +${added.length} added · ~${updated.length} updated · -${removed.length} removed · ${edgeDeltaCount} edge changes (refer to full canvas file if broader context is needed)`
+  ]
+
+  if (added.length > 0) {
+    lines.push(
+      `## Added Cards\n${added
+        .map((n) => renderDiffCard(n, next.edges, next.nodeById, maxBodyChars))
+        .join('\n\n')}`
+    )
+  }
+
+  if (updated.length > 0) {
+    lines.push(
+      `## Updated Cards\n${updated
+        .map((n) => renderDiffCard(n, next.edges, next.nodeById, maxBodyChars))
+        .join('\n\n')}`
+    )
+  }
+
+  if (removed.length > 0) {
+    lines.push(
+      `## Removed Cards\n${removed.map((n) => `- [${n.cid}] ${n.title}`).join('\n')}`
+    )
+  }
+
+  if (edgeDeltaCount > 0) {
+    const edgeLines: string[] = []
+    for (const e of addedEdges) {
+      const label = e.label ? ` (${e.label})` : ''
+      edgeLines.push(`+ [${nextCidById.get(e.from)}] -> [${nextCidById.get(e.to)}]${label}`)
+    }
+    for (const e of removedEdges) {
+      const label = e.label ? ` (${e.label})` : ''
+      edgeLines.push(`- [${prevCidById.get(e.from)}] -> [${prevCidById.get(e.to)}]${label}`)
+    }
+    lines.push(`## Edge Changes\n${edgeLines.join('\n')}`)
+  }
+
+  return {
+    markdown: lines.join('\n\n') + '\n',
+    hasChanges: true,
+    addedCount: added.length,
+    updatedCount: updated.length,
+    removedCount: removed.length,
+    edgeDeltaCount
   }
 }

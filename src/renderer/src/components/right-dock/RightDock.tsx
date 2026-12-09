@@ -25,9 +25,11 @@ import { CompilePreviewPane } from './CompilePreviewPane'
 import { GitReviewPane } from './GitReviewPane'
 import { Tooltip } from '../ui/primitives'
 import { cn } from '@/lib/utils'
+import { useT } from '@/lib/i18n'
 
 export interface RightDockHandle {
-  feedText: (text: string, submit?: boolean) => void
+  /** Returns `true` when fed into an existing terminal, `false` when a new tab had to be spawned. */
+  feedText: (text: string, submit?: boolean) => boolean
   injectRaw: (text: string) => void
   restartActiveTerminal: () => void
 }
@@ -59,6 +61,12 @@ function getTabIcon(type: RightTab['type']): React.ReactNode {
 
 export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
   function RightDock({ side = 'right', onQuickFeed, onDirectInject }, ref) {
+    const { t } = useT()
+    const tabLabel = React.useCallback(
+      (tab: RightTab): string =>
+        tab.titleKey ? t(tab.titleKey, tab.titleParams) : tab.title,
+      [t]
+    )
     const rightDockOpen = useWorkbenchStore((s) => s.rightDockOpen)
     const rightDockMaximized = useWorkbenchStore((s) => s.rightDockMaximized)
     const rightTabs = useWorkbenchStore((s) => s.rightTabs)
@@ -104,21 +112,21 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
     React.useImperativeHandle(
       ref,
       () => ({
-        feedText: (text: string, submit = true) => {
+        feedText: (text: string, submit = true): boolean => {
           const target = resolveTargetTerminal()
           if (!target) {
             openRightFeatureTab('terminal')
-            showToast('已新建终端标签，待启动后可再次投喂')
-            return
+            showToast(t('dock.toast.newTerminalFeed'))
+            return false
           }
           setActiveRightTab(target.tabId)
-          target.handle.feedText(text, submit)
+          return target.handle.feedText(text, submit)
         },
         injectRaw: (text: string) => {
           const target = resolveTargetTerminal()
           if (!target) {
             openRightFeatureTab('terminal')
-            showToast('已新建终端标签，待启动后可再次插入')
+            showToast(t('dock.toast.newTerminalInsert'))
             return
           }
           setActiveRightTab(target.tabId)
@@ -134,7 +142,7 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
           }
         }
       }),
-      [openRightFeatureTab, resolveTargetTerminal, setActiveRightTab, showToast]
+      [openRightFeatureTab, resolveTargetTerminal, setActiveRightTab, showToast, t]
     )
 
     const handleCopyPath = React.useCallback(
@@ -142,9 +150,9 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
         const mode = useWorkbenchStore.getState().settings.copyPathMode
         const text = mode === 'absolute' ? fullPath : relPath
         void navigator.clipboard.writeText(text)
-        showToast(mode === 'absolute' ? '已复制绝对路径' : '已复制相对路径')
+        showToast(mode === 'absolute' ? t('dock.toast.copiedAbs') : t('dock.toast.copiedRel'))
       },
-      [showToast]
+      [showToast, t]
     )
 
     const handleSendEntryToCanvas = React.useCallback(
@@ -153,19 +161,19 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
         const displayPath = mode === 'absolute' ? entry.fullPath : entry.relPath
         addCardAt(260 + Math.random() * 80, 180 + Math.random() * 60, {
           title: entry.name,
-          body: `${entry.isDir ? '目录' : '文件'}：\`${displayPath}\``
+          body: `${entry.isDir ? t('dock.card.dirLabel') : t('dock.card.fileLabel')}：\`${displayPath}\``
         })
-        showToast(`已发送「${entry.name}」到画布`)
+        showToast(t('dock.toast.entrySent', { name: entry.name }))
       },
-      [addCardAt, showToast]
+      [addCardAt, showToast, t]
     )
 
     const handleSendContentToCanvas = React.useCallback(
       (title: string, body: string) => {
         addCardAt(260 + Math.random() * 80, 180 + Math.random() * 60, { title, body })
-        showToast(`已将「${title}」创建为画布卡片`)
+        showToast(t('dock.toast.contentSent', { name: title }))
       },
-      [addCardAt, showToast]
+      [addCardAt, showToast, t]
     )
 
     const activeTab = rightTabs.find((t) => t.id === activeRightTabId)
@@ -196,7 +204,7 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
                           closeRightTab(tab.id)
                         }
                       }}
-                      title={tab.title}
+                      title={tabLabel(tab)}
                       className={cn(
                         'group flex h-5.5 max-w-[144px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 text-[11px] transition-colors',
                         active
@@ -209,10 +217,10 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
                       )}
                     >
                       {getTabIcon(tab.type)}
-                      <span className="truncate">{tab.title}</span>
+                      <span className="truncate">{tabLabel(tab)}</span>
                       <button
                         type="button"
-                        aria-label={`关闭 ${tab.title}`}
+                        aria-label={t('dock.closeTabAria', { name: tabLabel(tab) })}
                         onClick={(e) => {
                           e.stopPropagation()
                           closeRightTab(tab.id)
@@ -232,19 +240,19 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
                         onSelect={() => closeRightTab(tab.id)}
                         className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
                       >
-                        <span>关闭当前标签</span>
+                        <span>{t('dock.menu.closeCurrent')}</span>
                       </ContextMenu.Item>
                       <ContextMenu.Item
                         onSelect={() => closeOtherRightTabs(tab.id)}
                         className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
                       >
-                        <span>关闭其他标签</span>
+                        <span>{t('dock.menu.closeOthers')}</span>
                       </ContextMenu.Item>
                       <ContextMenu.Item
                         onSelect={closeAllRightTabs}
                         className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
                       >
-                        <span>关闭全部标签</span>
+                        <span>{t('dock.menu.closeAll')}</span>
                       </ContextMenu.Item>
                     </ContextMenu.Content>
                   </ContextMenu.Portal>
@@ -252,10 +260,10 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
               )
             })}
 
-            <Tooltip content="新标签页" side="bottom">
+            <Tooltip content={t('dock.newTabTip')} side="bottom">
               <button
                 type="button"
-                aria-label="新建右边栏标签页"
+                aria-label={t('dock.newTabAria')}
                 onClick={openNewRightTab}
                 className={cn(
                   'flex h-5.5 w-5.5 shrink-0 cursor-pointer items-center justify-center rounded transition-colors',
@@ -272,12 +280,16 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
           {/* Maximize/restore + collapse controls */}
           <div className="flex shrink-0 items-center gap-0.5">
             <Tooltip
-              content={rightDockMaximized ? '还原分屏 (Ctrl+Shift+J)' : '全屏工作坞 (Ctrl+Shift+J)'}
+              content={
+                rightDockMaximized ? t('dock.restoreTip') : t('dock.fullscreenTip')
+              }
               side="bottom"
             >
               <button
                 type="button"
-                aria-label={rightDockMaximized ? '还原工作坞宽度' : '最大化工作坞'}
+                aria-label={
+                  rightDockMaximized ? t('dock.restoreAria') : t('dock.maximizeAria')
+                }
                 onClick={toggleRightDockMaximized}
                 className={cn(
                   'flex h-5.5 w-5.5 shrink-0 cursor-pointer items-center justify-center rounded transition-colors',
@@ -294,10 +306,10 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
               </button>
             </Tooltip>
 
-            <Tooltip content="收起工作坞，露出底层画布 (Ctrl+J)" side="bottom">
+            <Tooltip content={t('dock.collapseTip')} side="bottom">
               <button
                 type="button"
-                aria-label="收起工作坞"
+                aria-label={t('dock.collapseAria')}
                 onClick={() => setRightDockOpen(false)}
                 className={cn(
                   'flex h-5.5 w-5.5 shrink-0 cursor-pointer items-center justify-center rounded transition-colors',
@@ -327,6 +339,7 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
                   className={cn('h-full w-full', !isActive && 'hidden')}
                 >
                   <TerminalPane
+                    tabId={tab.id}
                     ref={(instance) => {
                       if (instance) {
                         terminalRefs.current.set(tab.id, instance)
@@ -338,7 +351,10 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
                     onQuickFeed={onQuickFeed}
                     onOpenCompilePreview={() => openRightFeatureTab('compile')}
                     onShellChange={(shellName) => {
-                      updateRightTab(tab.id, { title: shellName || '终端' })
+                      updateRightTab(tab.id, {
+                        title: shellName || t('terminal.defaultName'),
+                        titleKey: undefined
+                      })
                     }}
                   />
                 </div>

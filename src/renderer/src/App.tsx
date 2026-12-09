@@ -1,9 +1,11 @@
 import * as React from 'react'
 import { ReactFlowProvider } from '@xyflow/react'
 import { PanelLeftOpen, PanelRightOpen } from 'lucide-react'
-import { compileCanvasToMarkdown } from '@shared/compiler'
-import { DEFAULT_INJECTION_TEMPLATES } from '@shared/types'
+import { compileCanvasDiffToMarkdown, compileCanvasToMarkdown } from '@shared/compiler'
+import type { FeedScopeMode } from '@shared/types'
+import { getLocalizedInjectionTemplates } from '@shared/i18n'
 import { useWorkbenchStore } from '@/store/workbenchStore'
+import { formatDiffSummary, normalizePathKey, toCompileOptions } from '@/lib/compileFeed'
 import { WorkspaceSidebar } from '@/components/WorkspaceSidebar'
 import { CanvasView } from '@/components/CanvasView'
 import { RightDock, type RightDockHandle } from '@/components/right-dock/RightDock'
@@ -11,6 +13,7 @@ import { CommandPalette } from '@/components/CommandPalette'
 import { SettingsDialog } from '@/components/SettingsDialog'
 import { Button, Tooltip, TooltipProvider } from '@/components/ui/primitives'
 import { cn } from '@/lib/utils'
+import { useT } from '@/lib/i18n'
 
 const SIDEBAR_WIDTH_KEY = 'wb-sidebar-width-px'
 const RIGHT_DOCK_WIDTH_KEY = 'wb-terminal-width-px'
@@ -29,6 +32,7 @@ function readStoredPx(key: string, fallback: number, min: number, max: number): 
 }
 
 export function App(): React.JSX.Element {
+  const { t, locale } = useT()
   const theme = useWorkbenchStore((s) => s.theme)
   const sidebarOpen = useWorkbenchStore((s) => s.sidebarOpen)
   const rightDockOpen = useWorkbenchStore((s) => s.rightDockOpen)
@@ -68,6 +72,10 @@ export function App(): React.JSX.Element {
   React.useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
   }, [theme])
+
+  React.useEffect(() => {
+    document.documentElement.lang = locale
+  }, [locale])
 
   React.useEffect(() => {
     void initWorkspace()
@@ -147,48 +155,140 @@ export function App(): React.JSX.Element {
     [dockOnRight, rightDockMaximized, rightDockWidth, setRightDockMaximized, sidebarWidth]
   )
 
-  const handleQuickFeed = React.useCallback(async () => {
-    if (!workspaceFolder) {
-      showToast('尚未打开工作区目录')
-      return
-    }
-    await flushSaveNow()
-    const curSettings = useWorkbenchStore.getState().settings
-    const compiled = compileCanvasToMarkdown(getCurrentRawDoc(), {
-      canvasName: activeCanvasName,
-      mode: curSettings.compileMode,
-      maxBodyChars: curSettings.maxBodyChars
-    })
-    const written = await window.workbench.writeCompiledMarkdown(
-      workspaceFolder,
-      activeCanvasName || '画布',
-      compiled.markdown
-    )
-    const templateStr =
-      curSettings.injectionTemplateId === 'custom'
-        ? curSettings.customInjectionTemplate || '{rel}'
-        : (
-            DEFAULT_INJECTION_TEMPLATES.find((t) => t.id === curSettings.injectionTemplateId) ??
-            DEFAULT_INJECTION_TEMPLATES[0]
-          ).template
-    const cmdText = templateStr.replaceAll('{rel}', written.latestRelPath)
-    setRightDockOpen(true)
-    rightDockRef.current?.feedText(cmdText, curSettings.autoSubmitOnFeed)
-    showToast(`已写入 ${written.latestRelPath} 并投喂终端`)
-  }, [activeCanvasName, flushSaveNow, getCurrentRawDoc, setRightDockOpen, showToast, workspaceFolder])
+  const handleQuickFeed = React.useCallback(
+    async (scopeOverride?: FeedScopeMode) => {
+      if (!workspaceFolder) {
+        showToast(t('app.toast.noWorkspace'))
+        return
+      }
+      try {
+        await flushSaveNow()
+        const state = useWorkbenchStore.getState()
+        const curSettings = state.settings
+        const scope = scopeOverride ?? curSettings.feedScopeMode
+        const activePath = state.activeCanvasPath
+        if (!activePath) {
+          showToast(t('app.toast.noCanvas'))
+          return
+        }
+        const rawDoc = getCurrentRawDoc()
+        const pathKey = normalizePathKey(activePath)
+        const templates = getLocalizedInjectionTemplates(locale)
+        const templateStr =
+          curSettings.injectionTemplateId === 'custom'
+            ? curSettings.customInjectionTemplate || t('feed.defaultCustomTemplate')
+            : (templates.find((tpl) => tpl.id === curSettings.injectionTemplateId) ??
+              templates[0]
+            ).template
+        const compileOptions = toCompileOptions(curSettings, activeCanvasName)
+
+        const writeAndFeed = async (
+          markdown: string,
+          toastText: string
+        ): Promise<boolean> => {
+          const written = await window.workbench.writeCompiledMarkdown(
+            workspaceFolder,
+            activeCanvasName || t('app.untitledCanvas'),
+            markdown
+          )
+          const cmdText = templateStr.replaceAll('{rel}', written.latestRelPath)
+          setRightDockOpen(true)
+          const fed =
+            rightDockRef.current?.feedText(cmdText, curSettings.autoSubmitOnFeed) ?? false
+          // Only confirm when the text really landed in an existing terminal,
+          // so the "new terminal created" toast is never overwritten.
+          if (fed) showToast(toastText.replaceAll('{rel}', written.latestRelPath))
+          return fed
+        }
+
+        if (scope === 'selected') {
+          const selectedIds = state.nodes.filter((n) => n.selected).map((n) => n.id)
+          if (selectedIds.length === 0) {
+            showToast(t('app.toast.selectCardsFirst'))
+            return
+          }
+          const compiled = compileCanvasToMarkdown(rawDoc, {
+            ...compileOptions,
+            selectedNodeIds: selectedIds
+          })
+          const fed = await writeAndFeed(
+            compiled.markdown,
+            t('app.toast.fedSelected', { count: selectedIds.length, rel: '{rel}' })
+          )
+          if (fed) state.recordFedDoc(activePath, rawDoc)
+          return
+        }
+
+        if (scope === 'diff') {
+          const prevDoc = state.lastFedDocByCanvas[pathKey]
+          if (!prevDoc) {
+            const compiled = compileCanvasToMarkdown(rawDoc, compileOptions)
+            const fed = await writeAndFeed(
+              compiled.markdown,
+              t('app.toast.firstFeedBaseline', { rel: '{rel}' })
+            )
+            if (fed) state.recordFedDoc(activePath, rawDoc)
+            return
+          }
+          const diff = compileCanvasDiffToMarkdown(prevDoc, rawDoc, compileOptions)
+          if (!diff.hasChanges) {
+            showToast(t('app.toast.noCanvasChanges'))
+            return
+          }
+          const fed = await writeAndFeed(
+            diff.markdown,
+            t('app.toast.diffFeed', { summary: formatDiffSummary(t, diff), rel: '{rel}' })
+          )
+          if (fed) state.recordFedDoc(activePath, rawDoc)
+          return
+        }
+
+        const compiled = compileCanvasToMarkdown(rawDoc, compileOptions)
+        const fed = await writeAndFeed(
+          compiled.markdown,
+          t('app.toast.feedFull', { rel: '{rel}' })
+        )
+        if (fed) state.recordFedDoc(activePath, rawDoc)
+      } catch (err) {
+        showToast(
+          t('app.toast.feedFailed', {
+            message: err instanceof Error ? err.message : String(err)
+          })
+        )
+      }
+    },
+    [
+      activeCanvasName,
+      flushSaveNow,
+      getCurrentRawDoc,
+      locale,
+      setRightDockOpen,
+      showToast,
+      t,
+      workspaceFolder
+    ]
+  )
 
   const handleDirectInject = React.useCallback(
     (markdown: string) => {
-      const compact = markdown
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean)
-        .join(' | ')
-      setRightDockOpen(true)
-      rightDockRef.current?.feedText(compact, false)
-      showToast('已将编译摘要直接注入终端（未自动回车）')
+      try {
+        const compact = markdown
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .join(' | ')
+        setRightDockOpen(true)
+        const fed = rightDockRef.current?.feedText(compact, false) ?? false
+        if (fed) showToast(t('app.toast.directInjected'))
+      } catch (err) {
+        showToast(
+          t('app.toast.feedFailed', {
+            message: err instanceof Error ? err.message : String(err)
+          })
+        )
+      }
     },
-    [setRightDockOpen, showToast]
+    [setRightDockOpen, showToast, t]
   )
 
   // Global shortcuts: Ctrl+K, Ctrl+B (sidebar), Ctrl+J (dock), Ctrl+Shift+J (dock fullscreen), Ctrl+,, Ctrl+Enter, Ctrl+S, Ctrl+Z/Y
@@ -221,8 +321,10 @@ export function App(): React.JSX.Element {
       } else if (key === 's') {
         e.preventDefault()
         void flushSaveNow()
-        showToast('画布已保存')
+        showToast(t('app.toast.canvasSaved'))
       } else if (e.key === 'Enter') {
+        // Never steal Worker B terminal composer Ctrl+Enter
+        if (Boolean(target?.closest('.wb-terminal-composer'))) return
         e.preventDefault()
         void handleQuickFeed()
       } else if (!inEditable && key === 'z' && !e.shiftKey) {
@@ -277,13 +379,13 @@ export function App(): React.JSX.Element {
                 dockOnRight ? 'left-2' : 'right-2'
               )}
             >
-              <Tooltip content="展开画布侧边栏 (Ctrl+B)" side={dockOnRight ? 'right' : 'left'}>
+              <Tooltip content={t('app.tip.expandSidebar')} side={dockOnRight ? 'right' : 'left'}>
                 <Button
                   variant="outline"
                   size="icon"
                   onClick={() => setSidebarOpen(true)}
                   className="h-6.5 w-6.5 bg-[var(--bg-card)]/95 shadow-xs transition-transform duration-150 active:scale-95"
-                  aria-label="展开画布侧边栏"
+                  aria-label={t('app.aria.expandSidebar')}
                 >
                   {dockOnRight ? (
                     <PanelLeftOpen className="h-3.5 w-3.5" />
@@ -302,13 +404,13 @@ export function App(): React.JSX.Element {
                 dockOnRight ? 'right-2' : 'left-2'
               )}
             >
-              <Tooltip content="展开工作坞 (Ctrl+J)" side={dockOnRight ? 'left' : 'right'}>
+              <Tooltip content={t('app.tip.expandDock')} side={dockOnRight ? 'left' : 'right'}>
                 <Button
                   variant="outline"
                   size="icon"
                   onClick={() => setRightDockOpen(true)}
                   className="h-6.5 w-6.5 bg-[var(--bg-card)]/95 shadow-xs transition-transform duration-150 active:scale-95"
-                  aria-label="展开工作坞"
+                  aria-label={t('app.aria.expandDock')}
                 >
                   {dockOnRight ? (
                     <PanelRightOpen className="h-3.5 w-3.5" />
@@ -340,7 +442,7 @@ export function App(): React.JSX.Element {
               <div
                 role="separator"
                 aria-orientation="vertical"
-                aria-label="调整侧边栏宽度"
+                aria-label={t('app.aria.resizeSidebar')}
                 onPointerDown={(e) => startDrag('sidebar', e)}
                 onDoubleClick={() => {
                   setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)
@@ -380,7 +482,7 @@ export function App(): React.JSX.Element {
               <div
                 role="separator"
                 aria-orientation="vertical"
-                aria-label="调整工作坞宽度（拖至边缘自动全屏）"
+                aria-label={t('app.aria.resizeDock')}
                 onPointerDown={(e) => startDrag('rightDock', e)}
                 onDoubleClick={() => {
                   setRightDockWidth(DEFAULT_RIGHT_DOCK_WIDTH)

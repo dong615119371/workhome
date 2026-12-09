@@ -156,16 +156,100 @@
   border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent) !important;
 }
 
-.react-flow__resize-control.handle {
-  width: 7px !important;
-  height: 7px !important;
-  border-radius: 2px !important;
-  border: 1px solid var(--border-focus) !important;
-  background: var(--bg-elevated) !important;
+/* Generous resize hit targets with restrained visual affordances */
+.react-flow__resize-control.line {
+  border: none !important;
+  background: transparent !important;
+  z-index: 10 !important;
+  transition: background-color 120ms ease;
 }
 
-.react-flow__resize-control.line {
-  border-color: transparent !important;
+/* Edges: 10px invisible strip centered on the card border.
+   React Flow already centers lines via translate(-50%), so only size changes here. */
+.react-flow__resize-control.line.top,
+.react-flow__resize-control.line.bottom {
+  width: 100% !important;
+  height: 10px !important;
+  border: none !important;
+}
+.react-flow__resize-control.line.left,
+.react-flow__resize-control.line.right {
+  width: 10px !important;
+  height: 100% !important;
+  border: none !important;
+}
+
+.react-flow__resize-control.line:hover {
+  background: color-mix(in srgb, var(--border-focus) 32%, transparent) !important;
+}
+
+/* Corners: 16px transparent hit box with an 8px crisp visual square */
+.react-flow__resize-control.handle {
+  width: 16px !important;
+  height: 16px !important;
+  border: none !important;
+  border-radius: 4px !important;
+  background: transparent !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 14 !important;
+}
+
+/* Midpoint handles: center the 16px hit box on the border */
+.react-flow__resize-control.handle.left,
+.react-flow__resize-control.handle.right {
+  top: calc(50% - 8px) !important;
+}
+.react-flow__resize-control.handle.top,
+.react-flow__resize-control.handle.bottom {
+  left: calc(50% - 8px) !important;
+}
+.react-flow__resize-control.handle.top {
+  top: -8px !important;
+}
+.react-flow__resize-control.handle.bottom {
+  top: calc(100% - 8px) !important;
+}
+.react-flow__resize-control.handle.left {
+  left: -8px !important;
+}
+.react-flow__resize-control.handle.right {
+  left: calc(100% - 8px) !important;
+}
+
+/* Corner handles: React Flow reuses left:0/left:100% for corners */
+.react-flow__resize-control.handle.top.left,
+.react-flow__resize-control.handle.top.right {
+  top: -8px !important;
+}
+.react-flow__resize-control.handle.bottom.left,
+.react-flow__resize-control.handle.bottom.right {
+  top: calc(100% - 8px) !important;
+}
+.react-flow__resize-control.handle.top.left,
+.react-flow__resize-control.handle.bottom.left {
+  left: -8px !important;
+}
+.react-flow__resize-control.handle.top.right,
+.react-flow__resize-control.handle.bottom.right {
+  left: calc(100% - 8px) !important;
+}
+
+.react-flow__resize-control.handle::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-focus);
+  box-shadow: 0 0 0 1.5px var(--bg-card);
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+
+.react-flow__resize-control.handle:hover::after {
+  transform: scale(1.2);
+  background: var(--bg-hover);
 }
 
 /* Subtle stroke draw animation for newly created edges */

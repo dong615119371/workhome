@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compileCanvasToMarkdown } from '@shared/compiler'
+import { compileCanvasDiffToMarkdown, compileCanvasToMarkdown } from '@shared/compiler'
 import {
   allocateNextCid,
   compareCardCid,
@@ -112,7 +112,7 @@ describe('compileCanvasToMarkdown', () => {
     expect(res.markdown).toContain('  - (核心边界约束) [A1] 双栏工作台')
     expect(res.markdown).toContain('    - (包含) [B1] 画布模块')
     expect(res.markdown).toContain('    - (整理后交付) [B2] 投喂闭环')
-    expect(res.markdown).toContain('## 未连接')
+    expect(res.markdown).toContain('## Unconnected')
     expect(res.markdown).toContain('- [Q1] 游离想法')
     // Must not leak layout coordinates, card/edge colors, stroke patterns, or glow styling
     expect(res.markdown).not.toContain('999')
@@ -141,13 +141,13 @@ describe('compileCanvasToMarkdown', () => {
 
     const res = compileCanvasToMarkdown(doc, { canvasName: '并行开发' })
     expect(res.topology).toBe('dag')
-    expect(res.markdown).toContain('## 结构总览')
+    expect(res.markdown).toContain('## Structure')
     expect(res.markdown).toContain('```mermaid')
     expect(res.markdown).toContain('flowchart LR')
     expect(res.markdown).toContain('B1 -->|联调| C1["C1 集成验收"]')
     expect(res.markdown).toContain('B2 -->|联调| C1')
-    expect(res.markdown).toContain('## 卡片内容')
-    expect(res.markdown).toContain('### [C1] 集成验收\n← [B1]（联调）, [B2]（联调）')
+    expect(res.markdown).toContain('## Cards')
+    expect(res.markdown).toContain('### [C1] 集成验收\n← [B1] (联调), [B2] (联调)')
     // Zero body duplication
     expect(res.markdown.split('只出现一次正文').length - 1).toBe(1)
     // Topological ordering: A1 before B1/B2 before C1
@@ -171,8 +171,149 @@ describe('compileCanvasToMarkdown', () => {
     const res = compileCanvasToMarkdown(doc)
     expect(res.topology).toBe('tree')
     expect(res.componentCount).toBe(2)
-    expect(res.markdown).toContain('## 脉络 1')
-    expect(res.markdown).toContain('## 脉络 2')
+    expect(res.markdown).toContain('## Flow 1')
+    expect(res.markdown).toContain('## Flow 2')
+  })
+
+  it('uses English structural skeleton, default title, and truncation suffix', () => {
+    const doc: CanvasDoc = {
+      nodes: [
+        {
+          id: 'n1',
+          type: 'text',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': { cid: 'A1', title: 'Root', body: 'x'.repeat(50) }
+        },
+        { id: 'n2', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A2' } }
+      ],
+      edges: [{ id: 'e1', fromNode: 'n1', toNode: 'n2', label: 'next' }]
+    }
+
+    const res = compileCanvasToMarkdown(doc, { mode: 'verbose', maxBodyChars: 10 })
+    expect(res.markdown).toContain('# Canvas')
+    expect(res.markdown).toContain('2 cards · 1 edges · 1 flows · Tree outline')
+    expect(res.markdown).toContain('(Untitled)')
+    expect(res.markdown).toContain('… (truncated 40 chars)')
+    expect(res.markdown).toContain('## Relations')
+    expect(res.markdown).not.toContain('(未命名卡片)')
+
+    const emptyRes = compileCanvasToMarkdown({ nodes: [], edges: [] }, { mode: 'verbose' })
+    expect(emptyRes.topology).toBe('empty')
+    expect(emptyRes.markdown).toContain('(empty canvas)')
+    expect(emptyRes.markdown).toContain('Empty')
+  })
+
+  it('isolates markdown-looking card bodies inside blockquotes (tree, DAG, isolated)', () => {
+    const trickyBody = '- item one\n# heading two\n### subheading three\n(xxx)'
+
+    const treeDoc: CanvasDoc = {
+      nodes: [
+        { id: 'n1', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A1', title: 'Root', body: trickyBody } },
+        { id: 'n2', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A2', title: 'Child', body: '- nested item' } }
+      ],
+      edges: [{ id: 'e1', fromNode: 'n1', toNode: 'n2', label: 'rel' }]
+    }
+
+    const treeRes = compileCanvasToMarkdown(treeDoc, { canvasName: 'Tree' })
+    expect(treeRes.markdown).toContain(
+      '- [A1] Root\n  > - item one\n  > # heading two\n  > ### subheading three\n  > (xxx)'
+    )
+    expect(treeRes.markdown).toContain('  - (rel) [A2] Child\n    > - nested item')
+    // No raw block-level markers escape at column 0
+    expect(treeRes.markdown.split('\n').some((l) => l.startsWith('# '))).toBe(true)
+    expect(treeRes.markdown).not.toContain('\n- item one')
+    expect(treeRes.markdown).not.toContain('\n### subheading three')
+
+    const dagDoc: CanvasDoc = {
+      nodes: [
+        { id: 'n1', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A1', title: 'Root', body: 'root body' } },
+        { id: 'n2', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'B1', title: 'Left', body: '# fake h1\n- fake bullet' } },
+        { id: 'n3', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'B2', title: 'Right', body: '### fake h3' } },
+        { id: 'n4', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C1', title: 'Join', body: '- join bullet' } }
+      ],
+      edges: [
+        { id: 'e1', fromNode: 'n1', toNode: 'n2', label: 'p' },
+        { id: 'e2', fromNode: 'n1', toNode: 'n3', label: 'p' },
+        { id: 'e3', fromNode: 'n2', toNode: 'n4', label: 'j' },
+        { id: 'e4', fromNode: 'n3', toNode: 'n4', label: 'j' }
+      ]
+    }
+
+    const dagRes = compileCanvasToMarkdown(dagDoc, { canvasName: 'Dag' })
+    expect(dagRes.topology).toBe('dag')
+    expect(dagRes.markdown).toContain('### [B1] Left\n← [A1] (p) | → [C1] (j)\n> # fake h1\n> - fake bullet')
+    expect(dagRes.markdown).toContain('> ### fake h3')
+    expect(dagRes.markdown).not.toContain('\n# fake h1')
+    expect(dagRes.markdown).not.toContain('\n### fake h3')
+    expect(dagRes.markdown).not.toContain('\n- fake bullet')
+
+    const isoDoc: CanvasDoc = {
+      nodes: [
+        { id: 'q1', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'Q1', title: 'Lone', body: '- lone bullet\n# lone h' } }
+      ],
+      edges: []
+    }
+    const isoRes = compileCanvasToMarkdown(isoDoc, { canvasName: 'Iso' })
+    expect(isoRes.markdown).toContain('## Unconnected\n- [Q1] Lone\n> - lone bullet\n> # lone h')
+
+    // Blank interior body lines emit a bare `>` without trailing whitespace
+    const blankDoc: CanvasDoc = {
+      nodes: [
+        { id: 'z1', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A1', title: 'Blank', body: 'top\n\nbottom' } }
+      ],
+      edges: []
+    }
+    const blankRes = compileCanvasToMarkdown(blankDoc, { canvasName: 'Blank' })
+    expect(blankRes.markdown).toContain('- [A1] Blank\n> top\n>\n> bottom')
+    expect(blankRes.markdown).not.toContain('> \n')
+  })
+
+  it('compiles a selected subgraph with globally stable CIDs and both-endpoint edge filtering', () => {
+    const doc: CanvasDoc = {
+      nodes: [
+        { id: 'n1', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A1', title: 'Alpha' } },
+        { id: 'n2', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C5', title: 'Dup CID 1' } },
+        { id: 'n3', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'B1', title: 'Beta' } },
+        { id: 'n4', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C5', title: 'Dup CID 2' } }
+      ],
+      edges: [
+        { id: 'e1', fromNode: 'n1', toNode: 'n2', label: 'a' },
+        { id: 'e2', fromNode: 'n2', toNode: 'n3', label: 'b' },
+        { id: 'e3', fromNode: 'n1', toNode: 'n4', label: 'out-of-selection' }
+      ]
+    }
+
+    // Full doc allocates a fresh CID to the duplicate card deterministically
+    const full = compileCanvasToMarkdown(doc, { canvasName: 'Sel' })
+    expect(full.cardCount).toBe(4)
+    const fullMarkdown = full.markdown
+    expect(fullMarkdown).toContain('[A1] Alpha')
+
+    const partial = compileCanvasToMarkdown(doc, {
+      canvasName: 'Sel',
+      selectedNodeIds: ['n1', 'n2']
+    })
+    expect(partial.cardCount).toBe(2)
+    expect(partial.edgeCount).toBe(1)
+    expect(partial.markdown).toContain('# Sel (Selection: 2 cards)')
+    // CIDs preserved from the full-canvas normalization
+    expect(partial.markdown).toContain('[A1] Alpha')
+    expect(partial.markdown).toContain('[C5] Dup CID 1')
+    expect(partial.markdown).toContain('(a)')
+    // Edges crossing the selection boundary are dropped
+    expect(partial.markdown).not.toContain('out-of-selection')
+    expect(partial.markdown).not.toContain('[B1] Beta')
+
+    // Empty selection behaves like a full compile
+    const emptySelection = compileCanvasToMarkdown(doc, {
+      canvasName: 'Sel',
+      selectedNodeIds: []
+    })
+    expect(emptySelection.cardCount).toBe(4)
+    expect(emptySelection.markdown).not.toContain('Selection:')
   })
 
   it('handles cycles, duplicate edges, legacy kind migration, and deterministic ordering', () => {
@@ -198,10 +339,126 @@ describe('compileCanvasToMarkdown', () => {
     expect(r1.topology).toBe('dag')
     expect(r1.edgeCount).toBe(4)
     expect(r1.cycleEdgeCount).toBe(1)
-    expect(r1.markdown).toContain('-->|约束|')
+    expect(r1.markdown).toContain('-->|constrain|')
     expect(r1.markdown).toContain('-->|依赖|')
-    expect(r1.markdown).toContain('-->|反馈循环；环路回边|')
-    expect(r1.markdown).toContain('[C1]（反馈循环；环路回边）')
+    expect(r1.markdown).toContain('-->|反馈循环; cycle back-edge|')
+    expect(r1.markdown).toContain('[C1] (反馈循环; cycle back-edge)')
     expect(r1.markdown.split('只渲染一次正文').length - 1).toBe(1)
+  })
+})
+
+describe('compileCanvasDiffToMarkdown', () => {
+  const card = (
+    id: string,
+    cid: string,
+    title: string,
+    body = '',
+    tag?: string
+  ): CanvasDoc['nodes'][number] => ({
+    id,
+    type: 'text',
+    x: 0,
+    y: 0,
+    width: 200,
+    height: 100,
+    'x-wb': { cid, title, body, ...(tag ? { tag } : {}) }
+  })
+
+  const prevDoc: CanvasDoc = {
+    nodes: [
+      card('n1', 'A1', 'Root', 'old body'),
+      card('n2', 'B1', 'Child'),
+      card('n3', 'Q1', 'Lone idea')
+    ],
+    edges: [{ id: 'e1', fromNode: 'n1', toNode: 'n2', label: 'a' }]
+  }
+
+  it('returns a lean no-change marker when nothing changed', () => {
+    const res = compileCanvasDiffToMarkdown(prevDoc, prevDoc, { canvasName: 'Plan' })
+    expect(res.hasChanges).toBe(false)
+    expect(res.addedCount).toBe(0)
+    expect(res.updatedCount).toBe(0)
+    expect(res.removedCount).toBe(0)
+    expect(res.edgeDeltaCount).toBe(0)
+    expect(res.markdown).toBe('# Plan (Incremental Diff)\n\n(no changes since last feed)\n')
+
+    // Structural order changes alone must not count as a change
+    const reordered: CanvasDoc = { ...prevDoc, nodes: [...prevDoc.nodes].reverse() }
+    const r2 = compileCanvasDiffToMarkdown(prevDoc, reordered, { canvasName: 'Plan' })
+    expect(r2.hasChanges).toBe(false)
+    expect(r2.markdown).toBe('# Plan (Incremental Diff)\n\n(no changes since last feed)\n')
+  })
+
+  it('reports added / updated / removed cards plus edge deltas with 1-hop context', () => {
+    const nextDoc: CanvasDoc = {
+      nodes: [
+        card('n1', 'A1', 'Root', 'new body\n- bullet', 'p0'),
+        card('n2', 'B1', 'Child'),
+        card('n4', 'C1', 'Fresh', '- fresh bullet')
+      ],
+      edges: [{ id: 'e2', fromNode: 'n1', toNode: 'n4', label: 'spawn' }]
+    }
+
+    const res = compileCanvasDiffToMarkdown(prevDoc, nextDoc, { canvasName: 'Plan' })
+    expect(res.hasChanges).toBe(true)
+    expect(res.addedCount).toBe(1)
+    expect(res.updatedCount).toBe(1)
+    expect(res.removedCount).toBe(1)
+    expect(res.edgeDeltaCount).toBe(2)
+
+    expect(res.markdown.startsWith('# Plan (Incremental Diff)\n\n> +1 added · ~1 updated · -1 removed · 2 edge changes')).toBe(true)
+    expect(res.markdown).toContain('## Added Cards')
+    expect(res.markdown).toContain('### [C1] Fresh\n← [A1] (spawn)\n> - fresh bullet')
+    expect(res.markdown).toContain('## Updated Cards')
+    expect(res.markdown).toContain('### [A1] Root #p0\n→ [C1] (spawn)\n> new body\n> - bullet')
+    expect(res.markdown).toContain('## Removed Cards')
+    expect(res.markdown).toContain('- [Q1] Lone idea')
+    expect(res.markdown).toContain('## Edge Changes')
+    expect(res.markdown).toContain('+ [A1] -> [C1] (spawn)')
+    expect(res.markdown).toContain('- [A1] -> [B1] (a)')
+    // Removed cards keep their old CID and are not re-rendered as body blocks
+    expect(res.markdown).not.toContain('### [Q1]')
+  })
+
+  it('omits empty sections and truncates diff bodies via maxBodyChars', () => {
+    const onlyCardChange: CanvasDoc = {
+      nodes: [card('n1', 'A1', 'Root', 'abcdefghij'), card('n2', 'B1', 'Child')],
+      edges: [{ id: 'e1', fromNode: 'n1', toNode: 'n2', label: 'a' }]
+    }
+    const res = compileCanvasDiffToMarkdown(
+      { nodes: [card('n1', 'A1', 'Root', 'abcde'), card('n2', 'B1', 'Child')], edges: [{ id: 'e1', fromNode: 'n1', toNode: 'n2', label: 'a' }] },
+      onlyCardChange,
+      { canvasName: 'Lean', maxBodyChars: 5 }
+    )
+    expect(res.hasChanges).toBe(true)
+    expect(res.updatedCount).toBe(1)
+    expect(res.markdown).toContain('> abcde… (truncated 5 chars)')
+
+    const onlyTitleChange: CanvasDoc = {
+      nodes: [card('n1', 'A1', 'Root renamed', 'abcdefghij'), card('n2', 'B1', 'Child')],
+      edges: [{ id: 'e1', fromNode: 'n1', toNode: 'n2', label: 'a' }]
+    }
+    const r2 = compileCanvasDiffToMarkdown(onlyCardChange, onlyTitleChange, {
+      canvasName: 'Lean',
+      maxBodyChars: 5
+    })
+    expect(r2.hasChanges).toBe(true)
+    expect(r2.updatedCount).toBe(1)
+    expect(r2.edgeDeltaCount).toBe(0)
+    expect(r2.markdown).toContain('### [A1] Root renamed\n→ [B1] (a)\n> abcde… (truncated 5 chars)')
+    expect(r2.markdown).not.toContain('## Added Cards')
+    expect(r2.markdown).not.toContain('## Removed Cards')
+    expect(r2.markdown).not.toContain('## Edge Changes')
+
+    const edgeOnly = compileCanvasDiffToMarkdown(
+      onlyTitleChange,
+      { ...onlyTitleChange, edges: [...onlyTitleChange.edges, { id: 'e2', fromNode: 'n2', toNode: 'n1', label: 'back' }] },
+      { canvasName: 'Lean' }
+    )
+    expect(edgeOnly.hasChanges).toBe(true)
+    expect(edgeOnly.edgeDeltaCount).toBe(1)
+    expect(edgeOnly.markdown).toContain('## Edge Changes\n+ [B1] -> [A1] (back)')
+    expect(edgeOnly.markdown).not.toContain('## Added Cards')
+    expect(edgeOnly.markdown).not.toContain('## Updated Cards')
   })
 })

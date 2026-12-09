@@ -13,13 +13,17 @@
 ## Directory Map
 
 - `src/shared/` — pure TypeScript (no DOM, Electron, or `fs`):
-  - `types.ts` — JSON Canvas (`CanvasDoc`), CID helpers (`[A-Z](0..999)`), settings & feed templates
-  - `compiler.ts` — adaptive Markdown compiler (pure trees -> indented outline; DAG/cycles -> Mermaid `flowchart LR` + Kahn layers + neighborhood)
+  - `types.ts` — JSON Canvas (`CanvasDoc`), CID helpers (`[A-Z](0..999)`), and settings types/defaults (feed templates live in `src/shared/i18n/index.ts`)
+  - `compiler.ts` — adaptive Markdown compiler (pure trees -> indented outline; DAG/cycles -> Mermaid `flowchart LR` + Kahn layers + neighborhood); every card body is fully blockquote-isolated (`> `), the skeleton is strictly English, and it supports selection-scoped (`selectedNodeIds` normalized + edge-endpoint filtering) and diff (`compileCanvasDiffToMarkdown`, id-first/cid-fallback) compilation
   - `edgeRouter.ts` — pure edge router (port locking, port spreading, parallel separation, obstacle bypass)
   - `alignmentGuides.ts` — smart guide snapping with hysteresis detachment protection & snap-on-drop grid helpers
   - `canvasLayout.ts` — pure layered DAG/grid auto-layout, card size estimation, bounds, port inference, and visible-strip FitView math
   - `canvasMutation.ts` — strict non-destructive append-only canvas mutation engine & visual preset validators
   - `updater.ts` — pure semver comparison, GitHub repo slug parsing, and release asset selection
+  - `i18n/` — pure zero-dependency UI localization core:
+    - `zh-CN.ts` — authoritative flat Simplified Chinese dictionary (`MessageKey` source of truth)
+    - `en.ts` — English dictionary typed `Record<MessageKey, string>` so TS enforces 100% key parity
+    - `index.ts` — `resolveLocale`, `translate` (`{param}` interpolation), `getLocalizedInjectionTemplates`
 - `src/cli/` — standalone AI Agent CLI (`workhome`, bundled to `out/main/cli.js`):
   - `index.ts` — Node CLI entrypoint (piped stdin + exit code wiring)
   - `commands.ts` — pure testable `runCli()` dispatcher (guide/read/compile/create/duplicate/propose/card/edge + destructive verb guard)
@@ -51,14 +55,20 @@
     - `slices/canvasSlice.ts` — graph mutations, clipboard, undo/redo (50-step stack)
     - `slices/dockSlice.ts` — right-dock multi-tab state
     - `slices/uiSettingsSlice.ts` — theme, settings `localStorage` persistence, modals, toasts
+    - `terminalDraftStore.ts` — per-terminal-tab composer drafts (`sessionStorage`) + newest-first recall history (cap 30, consecutive dedupe); `reconcileTabs()` drops drafts for closed tabs
+    - `i18n.ts` — store-safe `tIn(locale, key, params)` translator (imports only `@shared/i18n`, never `workbenchStore`, so store slices stay free of ESM cycles)
   - `components/`:
-    - `CanvasView.tsx` — ReactFlow host, smart-guide drag interception, focus/fitView effects
+    - `CanvasView.tsx` — ReactFlow host, smart-guide drag interception, focus/fitView effects; clickable sub-canvas breadcrumb pill fed by `canvasBreadcrumbs`
     - `canvas/` — `CanvasContextMenu.tsx`, `CanvasFloatingToolbar.tsx`, `CanvasEdgeMarkers.tsx`, `CanvasAlignmentGuides.tsx`, `useCanvasShortcuts.ts`
-    - `CardNode.tsx`, `SemanticEdge.tsx` — custom node and routed edge components
-    - `WorkspaceSidebar.tsx`, `TerminalPane.tsx`, `SettingsDialog.tsx`, `CommandPalette.tsx`
+    - `CardNode.tsx`, `SemanticEdge.tsx` — custom node and routed edge components; cards may carry a `linkedCanvasFile` sub-canvas link row (open via `openLinkedCanvas`)
+    - `WorkspaceSidebar.tsx`, `TerminalPane.tsx`, `TerminalComposer.tsx`, `SettingsDialog.tsx`, `CommandPalette.tsx`
+    - `ui/primitives.tsx` — shared `Button` / `Tooltip` / `Toggle` primitives
     - `right-dock/` — `RightDock.tsx`, `FileExplorerPane.tsx`, `FileViewerPane.tsx`, `BrowserPane.tsx`, `CompilePreviewPane.tsx`, `GitReviewPane.tsx`, `NewTabLauncher.tsx`
   - `lib/ime.ts` — CJK IME composition guard
-- `tests/` — Vitest suites for `shared`, `canvasCodec`, `src/main/fs`, `canvasMutation`, `src/cli`, and `updater`
+  - `lib/utils.ts` — `cn()` class-name merge helper
+  - `lib/compileFeed.ts` — shared `normalizePathKey`, `toCompileOptions`, and `formatDiffSummary` helpers used by quick-feed and the compile preview
+  - `lib/i18n.ts` — renderer i18n helper: `getActiveLocale()`, imperative `t()`, and the `useT()` hook that subscribes to `settings.locale` so switching language re-renders the whole UI instantly
+- `tests/` — Vitest suites for `shared`, `i18n` (key parity, locale resolution, interpolation, templates), `canvasCodec`, `src/main/fs`, `canvasMutation`, `src/cli`, and `updater`
 - `build/portable/` & `electron-builder.yml` — Windows x64 portable `.zip` packaging config, root `workhome.cmd` / `WorkHomeHelper.cmd` wrappers, and portable quickstart (`使用说明.txt`)
 - `README.md`, `README.en.md`, `docs/assets/`, `LICENSE`, `NOTICE`, `CHANGELOG.md` — bilingual project documentation, adaptive dark/light README screenshots & demo GIF, Apache-2.0 license & attribution notice, and release changelog
 
@@ -72,7 +82,10 @@
 | Graph edits, undo/redo, copy/paste, card/edge mutations | `src/renderer/src/store/slices/canvasSlice.ts`, `src/renderer/src/components/CardNode.tsx`, `SemanticEdge.tsx` |
 | Canvas right-click menu, bottom toolbar, shortcuts, arrow markers | `src/renderer/src/components/canvas/*`, `src/renderer/src/components/CanvasView.tsx` |
 | Edge routing or smart alignment guides | `src/shared/edgeRouter.ts`, `src/shared/alignmentGuides.ts`, `SemanticEdge.tsx`, `CanvasView.tsx` |
-| Markdown compilation or quick-feed templates | `src/shared/compiler.ts`, `src/shared/types.ts`, `src/renderer/src/App.tsx`, `src/renderer/src/components/right-dock/CompilePreviewPane.tsx` |
+| Markdown compilation or quick-feed templates | `src/shared/compiler.ts`, `src/shared/i18n/index.ts` (feed templates), `src/renderer/src/lib/compileFeed.ts`, `src/renderer/src/App.tsx`, `src/renderer/src/components/right-dock/CompilePreviewPane.tsx` |
+| UI localization, adding a message, language switch | `src/shared/i18n/zh-CN.ts`, `src/shared/i18n/en.ts`, `src/shared/i18n/index.ts`, `src/renderer/src/lib/i18n.ts`, `src/renderer/src/store/i18n.ts` (store-safe `tIn`), `SettingsDialog.tsx` |
+| `.canvas` sub-canvas link cards & breadcrumb navigation | `src/renderer/src/store/canvasCodec.ts`, `src/renderer/src/store/slices/workspaceSlice.ts`, `CardNode.tsx`, `CanvasView.tsx` |
+| Terminal bottom native composer (voice/IME input, per-tab drafts) | `src/renderer/src/components/TerminalComposer.tsx`, `src/renderer/src/store/terminalDraftStore.ts`, `TerminalPane.tsx`, `SettingsDialog.tsx` |
 | Workspace files, search, Git diff, IPC channels | `src/main/fs/*`, `src/main/index.ts`, `src/preload/index.ts` |
 | Right dock tabs, built-in browser, file viewer, terminal | `src/renderer/src/store/slices/dockSlice.ts`, `src/renderer/src/components/right-dock/*`, `TerminalPane.tsx`, `src/main/ptyManager.ts` |
 | Layout, CSS tokens, themes, persisted settings | `src/renderer/src/App.tsx`, `src/renderer/src/index.css`, `src/renderer/src/store/slices/uiSettingsSlice.ts`, `SettingsDialog.tsx` |

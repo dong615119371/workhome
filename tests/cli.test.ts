@@ -21,9 +21,10 @@ describe('workhome CLI API', () => {
   it('exposes self-documenting help, one-shot guide, and machine-readable JSON schema', () => {
     const helpRes = runCli(['--help'], { cwd: tmpDir, env: {} })
     expect(helpRes.exitCode).toBe(0)
-    expect(helpRes.stdout).toContain('非破坏性')
+    expect(helpRes.stdout).toContain('non-destructive')
     expect(helpRes.stdout).toContain('canvas propose')
     expect(helpRes.stdout).toContain('workhome guide')
+    expect(helpRes.stdout).not.toContain('非破坏性')
 
     const guideRes = runCli(['guide'], { cwd: tmpDir, env: { WORKHOME_WORKSPACE: tmpDir } })
     expect(guideRes.exitCode).toBe(0)
@@ -75,7 +76,7 @@ describe('workhome CLI API', () => {
       { cwd: tmpDir, env: { WORKHOME_WORKSPACE: tmpDir } }
     )
     expect(conflictRes.exitCode).toBe(1)
-    expect(conflictRes.stderr).toContain('禁止覆盖')
+    expect(conflictRes.stderr).toContain('refuses to overwrite')
 
     // --allow-suffix creates a distinct numbered file
     const suffixedRes = runCli(
@@ -203,7 +204,18 @@ describe('workhome CLI API', () => {
     const compiled = JSON.parse(compileRes.stdout)
     expect(compiled.cardCount).toBe(4)
     expect(compiled.markdown).toContain('[B2]')
+    expect(compiled.markdown).toContain('> 不可被 AI 修改')
     expect(fs.existsSync(compiled.written.latestPath)).toBe(true)
+
+    // Verbose compile uses the concise English structural skeleton
+    const verboseRes = runCli(['canvas', 'compile', '--mode', 'verbose', '--json'], {
+      cwd: tmpDir,
+      env: { WORKHOME_WORKSPACE: tmpDir }
+    })
+    expect(verboseRes.exitCode).toBe(0)
+    expect(JSON.parse(verboseRes.stdout).markdown).toContain(
+      '> 4 cards · 3 edges · 1 flows · Tree outline'
+    )
   })
 
   it('hard-blocks all destructive verbs (delete/update/rename/remove) without touching disk', () => {
@@ -232,7 +244,10 @@ describe('workhome CLI API', () => {
     for (const args of forbiddenCalls) {
       const res = runCli(args, { cwd: tmpDir, env: { WORKHOME_WORKSPACE: tmpDir } })
       expect(res.exitCode).toBe(2)
-      expect(JSON.parse(res.stderr).code).toBe('FORBIDDEN_DESTRUCTIVE_OP')
+      const parsed = JSON.parse(res.stderr)
+      expect(parsed.code).toBe('FORBIDDEN_DESTRUCTIVE_OP')
+      expect(parsed.error).toContain('strictly non-destructive')
+      expect(parsed.error).toContain('workhome canvas create')
     }
 
     expect(fs.readFileSync(filePath, 'utf8')).toBe(beforeBytes)

@@ -2,6 +2,7 @@ import * as React from 'react'
 import { ArrowLeft, ArrowRight, ExternalLink, RefreshCw, X } from 'lucide-react'
 import { useWorkbenchStore } from '@/store/workbenchStore'
 import { isImeEvent } from '@/lib/ime'
+import { useT } from '@/lib/i18n'
 
 interface WebviewElement extends HTMLElement {
   src: string
@@ -31,6 +32,7 @@ function coerceBrowserUrl(raw: string): string {
 }
 
 export function BrowserPane({ tabId, initialUrl }: BrowserPaneProps): React.JSX.Element {
+  const { t } = useT()
   const updateRightTab = useWorkbenchStore((s) => s.updateRightTab)
   const webviewRef = React.useRef<WebviewElement | null>(null)
 
@@ -90,7 +92,9 @@ export function BrowserPane({ tabId, initialUrl }: BrowserPaneProps): React.JSX.
       // -3 is ERR_ABORTED (triggered by normal redirects / user stop)
       if (ev.isMainFrame && ev.errorCode && ev.errorCode !== -3) {
         setLoading(false)
-        setLoadError(`页面加载失败 (${ev.errorDescription || ev.errorCode})`)
+        setLoadError(
+          t('browser.loadFailed', { reason: ev.errorDescription || ev.errorCode })
+        )
       }
     }
 
@@ -134,7 +138,7 @@ export function BrowserPane({ tabId, initialUrl }: BrowserPaneProps): React.JSX.
       >
         <button
           type="button"
-          title="后退"
+          title={t('browser.back')}
           disabled={!canBack}
           onClick={() => {
             try {
@@ -149,7 +153,7 @@ export function BrowserPane({ tabId, initialUrl }: BrowserPaneProps): React.JSX.
         </button>
         <button
           type="button"
-          title="前进"
+          title={t('browser.forward')}
           disabled={!canForward}
           onClick={() => {
             try {
@@ -164,7 +168,7 @@ export function BrowserPane({ tabId, initialUrl }: BrowserPaneProps): React.JSX.
         </button>
         <button
           type="button"
-          title={loading ? '停止加载' : '刷新'}
+          title={loading ? t('browser.stop') : t('browser.reload')}
           onClick={() => {
             try {
               if (loading) {
@@ -204,13 +208,13 @@ export function BrowserPane({ tabId, initialUrl }: BrowserPaneProps): React.JSX.
               e.currentTarget.blur()
             }
           }}
-          placeholder="输入网址或搜索词..."
+          placeholder={t('browser.placeholder')}
           className="h-5.5 min-w-0 flex-1 rounded bg-[var(--bg-app)] px-2 font-mono text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none select-text"
         />
 
         <button
           type="button"
-          title="在系统浏览器打开"
+          title={t('browser.openExternal')}
           onClick={() => void window.workbench.openExternalUrl(currentUrl)}
           className="flex h-5.5 w-5.5 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
         >
@@ -240,7 +244,7 @@ export function BrowserPane({ tabId, initialUrl }: BrowserPaneProps): React.JSX.
             }}
             className="shrink-0 cursor-pointer whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
           >
-            重试
+            {t('common.retry')}
           </button>
         </div>
       )}

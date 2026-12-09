@@ -10,15 +10,19 @@ import {
   Copy,
   Eraser,
   Eye,
+  Keyboard,
   Minus,
   Plus,
   RotateCw,
   Send
 } from 'lucide-react'
 import { useWorkbenchStore } from '@/store/workbenchStore'
+import { TerminalComposer } from '@/components/TerminalComposer'
+import { useT } from '@/lib/i18n'
 
 export interface TerminalPaneHandle {
-  feedText: (text: string, submit?: boolean) => void
+  /** Returns `true` only when the text was actually injected into a live session. */
+  feedText: (text: string, submit?: boolean) => boolean
   injectRaw: (text: string) => void
   restart: () => void
   focus: () => void
@@ -26,6 +30,8 @@ export interface TerminalPaneHandle {
 }
 
 interface TerminalPaneProps {
+  /** Terminal tab id — routes per-tab composer drafts & history. */
+  tabId: string
   visible?: boolean
   onQuickFeed: () => Promise<void>
   onOpenCompilePreview: () => void
@@ -63,15 +69,17 @@ const TERMINAL_THEME_GRAPHITE: ITheme = {
 
 export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPaneProps>(
   function TerminalPane(
-    { visible = true, onQuickFeed, onOpenCompilePreview, onShellChange },
+    { tabId, visible = true, onQuickFeed, onOpenCompilePreview, onShellChange },
     ref
   ) {
+    const { t } = useT()
     const workspaceFolder = useWorkbenchStore((s) => s.workspaceFolder)
     const theme = useWorkbenchStore((s) => s.theme)
     const settings = useWorkbenchStore((s) => s.settings)
     const updateSettings = useWorkbenchStore((s) => s.updateSettings)
     const showToast = useWorkbenchStore((s) => s.showToast)
 
+    const sectionRef = React.useRef<HTMLElement>(null)
     const containerRef = React.useRef<HTMLDivElement>(null)
     const termRef = React.useRef<Terminal | null>(null)
     const fitRef = React.useRef<FitAddon | null>(null)
@@ -81,6 +89,7 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
     const shellRef = React.useRef<string>('')
     const spawnSeqRef = React.useRef<number>(0)
     const mountedRef = React.useRef<boolean>(true)
+    const submitTimersRef = React.useRef<Set<ReturnType<typeof setTimeout>>>(new Set())
     const onShellChangeRef = React.useRef(onShellChange)
     onShellChangeRef.current = onShellChange
 
@@ -126,16 +135,19 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
           sessionIdRef.current = res.sessionId
           cwdRef.current = cwd
           shellRef.current = requestedShell
-          const exe = (res.shell.split(/[\\/]/).pop() ?? '终端').replace(/\.exe$/i, '')
+          const exe = (res.shell.split(/[\\/]/).pop() ?? t('terminal.defaultName')).replace(
+            /\.exe$/i,
+            ''
+          )
           onShellChangeRef.current?.(exe)
           term.focus()
         } catch (err) {
           if (mySeq !== spawnSeqRef.current || !mountedRef.current) return
           const msg = err instanceof Error ? err.message : String(err)
-          term.writeln(`\r\n\x1b[31m[终端启动失败] ${msg}\x1b[0m`)
+          term.writeln(`\r\n\x1b[31m${t('terminal.startFailed', { message: msg })}\x1b[0m`)
         }
       },
-      [safeFit]
+      [safeFit, t]
     )
 
     const copySelection = React.useCallback(async () => {
@@ -145,8 +157,8 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
       if (!sel) return
       await navigator.clipboard.writeText(sel)
       term.clearSelection()
-      showToast('已复制终端选中内容')
-    }, [showToast])
+      showToast(t('terminal.copiedSelection'))
+    }, [showToast, t])
 
     const pasteClipboard = React.useCallback(async () => {
       const sid = sessionIdRef.current
@@ -162,6 +174,48 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
       }
     }, [])
 
+    /** Insert composer text into the terminal input line without submitting. */
+    const stageText = React.useCallback(
+      (text: string): boolean => {
+        if (!text.trim()) return false
+        const term = termRef.current
+        if (!term) return false
+        if (!sessionIdRef.current) {
+          showToast(t('terminal.notStarted'))
+          return false
+        }
+        // `paste()` uses bracketed paste when the TUI enables it, so multi-line
+        // text lands intact instead of triggering accidental submits.
+        term.paste(text)
+        return true
+      },
+      [showToast, t]
+    )
+
+    /** Insert composer text and submit with a delayed `\r` for TUI agents. */
+    const sendComposedText = React.useCallback(
+      (text: string): boolean => {
+        if (!text.trim()) return false
+        const term = termRef.current
+        if (!term) return false
+        if (!sessionIdRef.current) {
+          showToast(t('terminal.notStarted'))
+          return false
+        }
+        term.paste(text)
+        // Track every pending submit timer so overlapping sends never cancel
+        // an earlier `\r`, and unmount clears all of them.
+        const timer = setTimeout(() => {
+          submitTimersRef.current.delete(timer)
+          const liveSid = sessionIdRef.current
+          if (liveSid) void window.workbench.ptyWrite(liveSid, '\r')
+        }, 100)
+        submitTimersRef.current.add(timer)
+        return true
+      },
+      [showToast, t]
+    )
+
     const adjustFontSize = React.useCallback(
       (delta: number) => {
         const cur = useWorkbenchStore.getState().settings.terminalFontSize
@@ -174,19 +228,20 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
     React.useImperativeHandle(
       ref,
       () => ({
-        feedText: (text: string, submit = true) => {
+        feedText: (text: string, submit = true): boolean => {
           const sid = sessionIdRef.current
           if (!sid) {
-            showToast('终端尚未启动，请右键重启终端')
-            return
+            showToast(t('terminal.notStarted'))
+            return false
           }
           void window.workbench.ptyInjectCommand(sid, text, submit)
           termRef.current?.focus()
+          return true
         },
         injectRaw: (text: string) => {
           const sid = sessionIdRef.current
           if (!sid) {
-            showToast('终端尚未启动，请右键重启终端')
+            showToast(t('terminal.notStarted'))
             return
           }
           void window.workbench.ptyWrite(sid, text)
@@ -200,7 +255,7 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
         },
         fit: safeFit
       }),
-      [safeFit, showToast, startSession, workspaceFolder]
+      [safeFit, showToast, startSession, t, workspaceFolder]
     )
 
     const attachWebgl = React.useCallback((term: Terminal, enable: boolean) => {
@@ -319,7 +374,9 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
       const offExit = window.workbench.onPtyExit((ev) => {
         if (ev.sessionId === sessionIdRef.current) {
           sessionIdRef.current = null
-          term.writeln(`\r\n\x1b[90m[终端会话已结束，退出码 ${ev.exitCode}]\x1b[0m`)
+          term.writeln(
+            `\r\n\x1b[90m${t('terminal.sessionEnded', { code: ev.exitCode })}\x1b[0m`
+          )
         }
       })
 
@@ -335,6 +392,8 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
       return () => {
         mountedRef.current = false
         spawnSeqRef.current += 1
+        for (const timer of submitTimersRef.current) clearTimeout(timer)
+        submitTimersRef.current.clear()
         if (resizeTimer) clearTimeout(resizeTimer)
         observer.disconnect()
         offData()
@@ -413,13 +472,16 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
     }
 
     return (
-      <section className="flex h-full w-full flex-col bg-[var(--bg-terminal)] text-[#f2f2f2]">
+      <section
+        ref={sectionRef}
+        className="relative flex h-full w-full flex-col overflow-hidden bg-[var(--bg-terminal)] text-[#f2f2f2]"
+      >
         <ContextMenu.Root>
           <ContextMenu.Trigger asChild>
             <div
               ref={containerRef}
               onWheel={handleWheel}
-              className="wb-xterm-host h-full w-full flex-1 overflow-hidden"
+              className="wb-xterm-host min-h-0 w-full flex-1 overflow-hidden"
               onMouseDown={() => termRef.current?.focus()}
             />
           </ContextMenu.Trigger>
@@ -430,7 +492,7 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
                 className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
               >
                 <Send className="h-3.5 w-3.5 shrink-0 opacity-75" />
-                <span>一键投喂画布</span>
+                <span>{t('terminal.menu.feed')}</span>
                 <span className="ml-auto shrink-0 pl-3 font-mono text-[10px] text-[var(--text-muted)]">
                   Ctrl+↵
                 </span>
@@ -440,7 +502,7 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
                 className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
               >
                 <Eye className="h-3.5 w-3.5 shrink-0 opacity-75" />
-                <span>预览编译 Markdown</span>
+                <span>{t('terminal.menu.previewCompile')}</span>
               </ContextMenu.Item>
               <ContextMenu.Separator className="my-1 h-px bg-[var(--border-subtle)]" />
               <ContextMenu.Item
@@ -448,7 +510,7 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
                 className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
               >
                 <Copy className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                <span>复制选中</span>
+                <span>{t('terminal.menu.copySelection')}</span>
                 <span className="ml-auto shrink-0 pl-3 font-mono text-[10px] text-[var(--text-muted)]">
                   Ctrl+C
                 </span>
@@ -458,7 +520,7 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
                 className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
               >
                 <ClipboardPaste className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                <span>粘贴</span>
+                <span>{t('terminal.menu.paste')}</span>
                 <span className="ml-auto shrink-0 pl-3 font-mono text-[10px] text-[var(--text-muted)]">
                   Ctrl+V
                 </span>
@@ -469,7 +531,7 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
                 className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
               >
                 <Plus className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                <span>增大字号</span>
+                <span>{t('terminal.menu.increaseFont')}</span>
                 <span className="ml-auto shrink-0 pl-3 font-mono text-[10px] text-[var(--text-muted)]">
                   {settings.terminalFontSize}px
                 </span>
@@ -479,7 +541,7 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
                 className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
               >
                 <Minus className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                <span>减小字号</span>
+                <span>{t('terminal.menu.decreaseFont')}</span>
               </ContextMenu.Item>
               <ContextMenu.Separator className="my-1 h-px bg-[var(--border-subtle)]" />
               <ContextMenu.Item
@@ -490,18 +552,42 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
                 className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
               >
                 <Eraser className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                <span>清屏</span>
+                <span>{t('terminal.menu.clear')}</span>
               </ContextMenu.Item>
               <ContextMenu.Item
                 onSelect={() => void startSession(workspaceFolder)}
                 className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
               >
                 <RotateCw className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                <span>重启终端</span>
+                <span>{t('terminal.menu.restart')}</span>
+              </ContextMenu.Item>
+              <ContextMenu.Separator className="my-1 h-px bg-[var(--border-subtle)]" />
+              <ContextMenu.Item
+                onSelect={() =>
+                  updateSettings({
+                    terminalComposerEnabled: !settings.terminalComposerEnabled
+                  })
+                }
+                className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
+              >
+                <Keyboard className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                <span>
+                  {settings.terminalComposerEnabled
+                    ? t('terminal.menu.hideComposer')
+                    : t('terminal.menu.showComposer')}
+                </span>
               </ContextMenu.Item>
             </ContextMenu.Content>
           </ContextMenu.Portal>
         </ContextMenu.Root>
+        {settings.terminalComposerEnabled && (
+          <TerminalComposer
+            tabId={tabId}
+            boundsRef={sectionRef}
+            onStage={stageText}
+            onSend={sendComposedText}
+          />
+        )}
       </section>
     )
   }

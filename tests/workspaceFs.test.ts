@@ -36,12 +36,12 @@ describe('main/fs pathGuard & canvasFiles', () => {
     expect(assertInsideWorkspace(tmpDir, nested)).toBe(path.resolve(nested))
 
     const parentEscape = path.join(tmpDir, '..', 'escape.canvas')
-    expect(() => assertInsideWorkspace(tmpDir, parentEscape)).toThrow('路径超出当前工作区范围')
+    expect(() => assertInsideWorkspace(tmpDir, parentEscape)).toThrow('escapes the current workspace')
 
     const siblingPrefix = `${tmpDir}-evil`
     expect(() =>
       assertInsideWorkspace(tmpDir, path.join(siblingPrefix, 'fake.canvas'))
-    ).toThrow('路径超出当前工作区范围')
+    ).toThrow('escapes the current workspace')
   })
 
   it('sanitizeCanvasBaseName strips extension, cleans forbidden characters, and falls back when empty', () => {
@@ -97,9 +97,9 @@ describe('main/fs pathGuard & canvasFiles', () => {
     expect(loaded.nodes[0]['x-wb']?.cid).toBe('C1')
 
     // Rejects non-.canvas extensions
-    expect(() => readCanvasFile(path.join(tmpDir, 'notes.md'), tmpDir)).toThrow('仅支持读取 .canvas 文件')
+    expect(() => readCanvasFile(path.join(tmpDir, 'notes.md'), tmpDir)).toThrow('Only .canvas files can be read')
     expect(() => saveCanvasFile(path.join(tmpDir, 'notes.md'), updatedDoc, tmpDir)).toThrow(
-      '仅支持保存 .canvas 文件'
+      'Only .canvas files can be saved'
     )
 
     // Duplicate creates -副本.canvas preserving nodes
@@ -110,7 +110,7 @@ describe('main/fs pathGuard & canvasFiles', () => {
     // Rename succeeds and rejects colliding target names
     const renamed = renameCanvasFile(created2.summary.fullPath, '新思路', tmpDir)
     expect(renamed.fileName).toBe('新思路.canvas')
-    expect(() => renameCanvasFile(renamed.fullPath, '思路', tmpDir)).toThrow('已存在')
+    expect(() => renameCanvasFile(renamed.fullPath, '思路', tmpDir)).toThrow('already exists')
 
     const listed = listWorkspaceCanvases(tmpDir)
     expect(listed.canvases.map((c) => c.fileName).sort()).toEqual([

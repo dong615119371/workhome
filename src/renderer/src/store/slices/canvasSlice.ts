@@ -8,6 +8,7 @@ import type {
   WorkbenchNode,
   WorkbenchSliceCreator
 } from '../types'
+import { tIn } from '../i18n'
 
 const MAX_HISTORY = 50
 
@@ -124,9 +125,10 @@ export function createCanvasSlice(
             cid,
             title: initial?.title ?? '',
             body: initial?.body ?? '',
-            colorPreset: 'none',
+            colorPreset: initial?.colorPreset ?? 'none',
             collapsed: false,
-            autoFocusTitle: !initial?.title
+            autoFocusTitle: !initial?.title,
+            ...(initial?.linkedCanvasFile ? { linkedCanvasFile: initial.linkedCanvasFile } : {})
           }
         }
         set((s) => ({
@@ -161,19 +163,19 @@ export function createCanvasSlice(
       renameCardCid: (id, rawCid) => {
         const normalized = normalizeCardCid(rawCid)
         if (!normalized) {
-          const error = '编号格式需为单字母 + 0~999（如 A0、B12、C3）'
+          const error = tIn(get().settings.locale, 'canvasStore.cidInvalid')
           get().showToast(error)
           return { ok: false, error }
         }
         const nodes = get().nodes
         const target = nodes.find((n) => n.id === id)
-        if (!target) return { ok: false, error: '未找到卡片' }
+        if (!target) return { ok: false, error: tIn(get().settings.locale, 'canvasStore.cardMissing') }
         if (target.data.cid === normalized) {
           return { ok: true, cid: normalized }
         }
         const conflict = nodes.find((n) => n.id !== id && n.data.cid === normalized)
         if (conflict) {
-          const error = `编号 ${normalized} 已被其他卡片使用`
+          const error = tIn(get().settings.locale, 'canvasStore.cidTaken', { cid: normalized })
           get().showToast(error)
           return { ok: false, error }
         }
@@ -208,7 +210,7 @@ export function createCanvasSlice(
           activeEdgeId: null
         }))
         saveCtrl.scheduleSave()
-        get().showToast('已断开该卡片全部连线')
+        get().showToast(tIn(get().settings.locale, 'canvasStore.disconnected'))
       },
 
       copyNode: (id) => {
@@ -223,10 +225,13 @@ export function createCanvasSlice(
             tag: n.data.tag,
             colorPreset: n.data.colorPreset,
             width: Math.round(n.measured?.width ?? n.width ?? 260),
-            height: Math.round(n.measured?.height ?? n.height ?? 130)
+            height: Math.round(n.measured?.height ?? n.height ?? 130),
+            ...(n.data.linkedCanvasFile
+              ? { linkedCanvasFile: n.data.linkedCanvasFile }
+              : {})
           }
         })
-        get().showToast(`已复制卡片 [${n.data.cid}]`)
+        get().showToast(tIn(get().settings.locale, 'canvasStore.copied', { cid: n.data.cid }))
       },
 
       duplicateNode: (id) => {
@@ -285,7 +290,8 @@ export function createCanvasSlice(
             body: clip.body,
             tag: clip.tag,
             colorPreset: clip.colorPreset,
-            collapsed: false
+            collapsed: false,
+            ...(clip.linkedCanvasFile ? { linkedCanvasFile: clip.linkedCanvasFile } : {})
           }
         }
         set((s) => ({

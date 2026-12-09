@@ -82,6 +82,112 @@ describe('canvasCodec', () => {
     })
   })
 
+  it('round-trips .canvas file link nodes while preserving x-wb metadata', () => {
+    const raw: CanvasDoc = {
+      nodes: [
+        {
+          id: 'sub1',
+          type: 'file',
+          file: '子方案.canvas',
+          x: 40,
+          y: 80,
+          width: 280,
+          height: 140,
+          'x-wb': {
+            cid: 'B2',
+            title: '子方案',
+            body: '这里是子画布链接说明',
+            colorPreset: 'slate',
+            collapsed: false
+          }
+        },
+        {
+          id: 'sub2',
+          type: 'file',
+          file: 'orphan.canvas',
+          x: 360,
+          y: 80,
+          width: 260,
+          height: 120
+        }
+      ],
+      edges: []
+    }
+
+    const flow = rawDocToFlow(raw)
+    expect(flow.nodes).toHaveLength(2)
+    expect(flow.nodes[0].data.linkedCanvasFile).toBe('子方案.canvas')
+    expect(flow.nodes[0].data.title).toBe('子方案')
+    expect(flow.nodes[1].data.linkedCanvasFile).toBe('orphan.canvas')
+    // Default title derives from filename when x-wb title is absent
+    expect(flow.nodes[1].data.title).toBe('orphan')
+
+    const saved = flowToRawDoc(flow.nodes, flow.edges, flow.nextCid)
+    expect(saved.nodes[0].type).toBe('file')
+    expect(saved.nodes[0].file).toBe('子方案.canvas')
+    expect(saved.nodes[0].text).toBeUndefined()
+    expect(saved.nodes[0]['x-wb']).toMatchObject({
+      cid: 'B2',
+      title: '子方案',
+      body: '这里是子画布链接说明',
+      colorPreset: 'slate',
+      collapsed: false
+    })
+
+    const roundTripped = rawDocToFlow(saved)
+    expect(roundTripped.nodes[0].data.linkedCanvasFile).toBe('子方案.canvas')
+    expect(roundTripped.nodes[0].data.cid).toBe('B2')
+    expect(roundTripped.nodes[0].data.body).toBe('这里是子画布链接说明')
+    expect(roundTripped.nodes[0].data.colorPreset).toBe('slate')
+    expect(roundTripped.nodes[0].data.title).toBe('子方案')
+  })
+
+  it('round-trips non-.canvas file and link nodes without flattening them to text', () => {
+    const raw: CanvasDoc = {
+      nodes: [
+        {
+          id: 'img1',
+          type: 'file',
+          file: 'assets/a.png',
+          x: 20,
+          y: 30,
+          width: 300,
+          height: 200
+        },
+        {
+          id: 'link1',
+          type: 'link',
+          url: 'https://example.com',
+          x: 380,
+          y: 30,
+          width: 260,
+          height: 120
+        }
+      ],
+      edges: []
+    }
+
+    const flow = rawDocToFlow(raw)
+    expect(flow.nodes[0].data.rawNodeType).toBe('file')
+    expect(flow.nodes[0].data.rawFile).toBe('assets/a.png')
+    expect(flow.nodes[0].data.title).toBe('a.png')
+    expect(flow.nodes[1].data.rawNodeType).toBe('link')
+    expect(flow.nodes[1].data.rawUrl).toBe('https://example.com')
+    expect(flow.nodes[1].data.title).toBe('https://example.com')
+
+    const saved = flowToRawDoc(flow.nodes, flow.edges, flow.nextCid)
+    expect(saved.nodes[0].type).toBe('file')
+    expect(saved.nodes[0].file).toBe('assets/a.png')
+    expect(saved.nodes[0].text).toBeUndefined()
+    expect(saved.nodes[1].type).toBe('link')
+    expect(saved.nodes[1].url).toBe('https://example.com')
+    expect(saved.nodes[1].text).toBeUndefined()
+
+    const roundTripped = rawDocToFlow(saved)
+    expect(roundTripped.nodes[0].data.rawFile).toBe('assets/a.png')
+    expect(roundTripped.nodes[1].data.rawUrl).toBe('https://example.com')
+  })
+
   it('filters group nodes, drops dangling edges, and deduplicates invalid or conflicting CIDs', () => {
     const raw: CanvasDoc = {
       nodes: [

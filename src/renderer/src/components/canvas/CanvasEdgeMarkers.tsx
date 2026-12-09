@@ -1,28 +1,29 @@
 import * as React from 'react'
 import type { EdgeColorPreset, EdgeStrokePattern } from '@shared/types'
+import type { MessageKey } from '@/lib/i18n'
 
 export const EDGE_COLOR_PRESETS: {
   id: EdgeColorPreset
-  label: string
+  labelKey: MessageKey
   color: string
   glow?: boolean
 }[] = [
-  { id: 'default', label: '墨灰', color: 'var(--edge-ink)' },
-  { id: 'sage', label: '青苔', color: 'var(--edge-color-sage)' },
-  { id: 'amber', label: '赭黄', color: 'var(--edge-color-amber)' },
-  { id: 'rust', label: '锈红', color: 'var(--edge-color-rust)' },
-  { id: 'slate', label: '青灰', color: 'var(--edge-color-slate)' },
-  { id: 'glow', label: '荧光金', color: 'var(--edge-color-glow)', glow: true }
+  { id: 'default', labelKey: 'edge.color.default', color: 'var(--edge-ink)' },
+  { id: 'sage', labelKey: 'edge.color.sage', color: 'var(--edge-color-sage)' },
+  { id: 'amber', labelKey: 'edge.color.amber', color: 'var(--edge-color-amber)' },
+  { id: 'rust', labelKey: 'edge.color.rust', color: 'var(--edge-color-rust)' },
+  { id: 'slate', labelKey: 'edge.color.slate', color: 'var(--edge-color-slate)' },
+  { id: 'glow', labelKey: 'edge.color.glow', color: 'var(--edge-color-glow)', glow: true }
 ]
 
 export const EDGE_STROKE_PATTERNS: {
   id: EdgeStrokePattern
-  label: string
+  labelKey: MessageKey
   dasharray?: string
 }[] = [
-  { id: 'solid', label: '实线' },
-  { id: 'dashed', label: '虚线', dasharray: '7 5' },
-  { id: 'dotted', label: '点线', dasharray: '2 5' }
+  { id: 'solid', labelKey: 'edge.pattern.solid' },
+  { id: 'dashed', labelKey: 'edge.pattern.dashed', dasharray: '7 5' },
+  { id: 'dotted', labelKey: 'edge.pattern.dotted', dasharray: '2 5' }
 ]
 
 export function getEdgeStrokeColor(preset: EdgeColorPreset): string {

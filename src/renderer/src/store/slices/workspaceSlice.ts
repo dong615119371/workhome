@@ -6,10 +6,12 @@ import type {
   WorkbenchSliceCreator,
   WorkspaceSlice
 } from '../types'
+import { tIn } from '../i18n'
+import { normalizePathKey } from '@/lib/compileFeed'
 
 function samePath(a: string | null | undefined, b: string | null | undefined): boolean {
   if (!a || !b) return false
-  return a.replace(/\//g, '\\').toLowerCase() === b.replace(/\//g, '\\').toLowerCase()
+  return normalizePathKey(a) === normalizePathKey(b)
 }
 
 export function createWorkspaceSlice(
@@ -21,6 +23,8 @@ export function createWorkspaceSlice(
     activeCanvasPath: null,
     activeCanvasName: '',
     saveState: 'saved',
+    canvasBreadcrumbs: [],
+    lastFedDocByCanvas: {},
 
     initWorkspace: async () => {
       const info = await window.workbench.initDefaultWorkspace()
@@ -31,7 +35,7 @@ export function createWorkspaceSlice(
       if (info.canvases.length > 0) {
         await get().openCanvas(info.canvases[0].fullPath, { skipSaveCurrent: true })
       } else {
-        await get().createCanvas('未命名画布')
+        await get().createCanvas(tIn(get().settings.locale, 'workspace.defaultCanvasName'))
       }
     },
 
@@ -45,13 +49,21 @@ export function createWorkspaceSlice(
         const finalTabs: RightTab[] =
           keptTabs.length > 0
             ? keptTabs
-            : [{ id: makeTabId('newtab'), type: 'newtab', title: '新标签页' }]
+            : [
+                {
+                  id: makeTabId('newtab'),
+                  type: 'newtab',
+                  title: tIn(get().settings.locale, 'dock.newTabTitle'),
+                  titleKey: 'dock.newTabTitle'
+                }
+              ]
         const activeStillExists = finalTabs.some((t) => t.id === prev.activeRightTabId)
         return {
           workspaceFolder: info.folderPath,
           canvases: info.canvases,
           activeCanvasPath: null,
           activeCanvasName: '',
+          canvasBreadcrumbs: [],
           nodes: [],
           edges: [],
           nextCid: 1,
@@ -65,9 +77,9 @@ export function createWorkspaceSlice(
       if (info.canvases.length > 0) {
         await get().openCanvas(info.canvases[0].fullPath, { skipSaveCurrent: true })
       } else {
-        await get().createCanvas('未命名画布')
+        await get().createCanvas(tIn(get().settings.locale, 'workspace.defaultCanvasName'))
       }
-      get().showToast(`已切换工作区：${info.folderPath}`)
+      get().showToast(tIn(get().settings.locale, 'workspace.toast.switched', { folder: info.folderPath }))
     },
 
     refreshCanvases: async () => {
@@ -99,12 +111,15 @@ export function createWorkspaceSlice(
         if (info.canvases.length > 0) {
           await get().openCanvas(info.canvases[0].fullPath, { skipSaveCurrent: true })
         } else {
-          await get().createCanvas('未命名画布')
+          await get().createCanvas(tIn(get().settings.locale, 'workspace.defaultCanvasName'))
         }
       }
     },
 
-    openCanvas: async (filePath: string, opts?: { skipSaveCurrent?: boolean }) => {
+    openCanvas: async (
+      filePath: string,
+      opts?: { skipSaveCurrent?: boolean; preserveBreadcrumbs?: boolean }
+    ) => {
       const curPath = get().activeCanvasPath
       if (!opts?.skipSaveCurrent && curPath && !samePath(curPath, filePath)) {
         await get().flushSaveNow()
@@ -112,10 +127,12 @@ export function createWorkspaceSlice(
       const doc = await window.workbench.readCanvas(filePath)
       const { nodes, edges, nextCid } = rawDocToFlow(doc)
       const summary = get().canvases.find((c) => samePath(c.fullPath, filePath))
-      const fallbackName = filePath.split(/[\\/]/).pop()?.replace(/\.canvas$/i, '') ?? '画布'
+      const fallbackName =
+        filePath.split(/[\\/]/).pop()?.replace(/\.canvas$/i, '') ?? tIn(get().settings.locale, 'app.untitledCanvas')
       set({
         activeCanvasPath: filePath,
         activeCanvasName: summary?.name ?? fallbackName,
+        ...(opts?.preserveBreadcrumbs ? {} : { canvasBreadcrumbs: [] }),
         nodes,
         edges,
         nextCid,
@@ -126,6 +143,115 @@ export function createWorkspaceSlice(
         saveState: 'saved'
       })
       void window.workbench.setActiveCanvas(filePath, summary?.name ?? fallbackName)
+    },
+
+    openLinkedCanvas: async (fileRef: string) => {
+      const folder = get().workspaceFolder
+      if (!folder) {
+        get().showToast(tIn(get().settings.locale, 'workspace.toast.openFirst'))
+        return
+      }
+      const ref = fileRef.trim()
+      if (!ref) return
+
+      let list = get().canvases
+      if (list.length === 0) {
+        const info = await window.workbench.listCanvases(folder)
+        list = info.canvases
+        set({ canvases: list })
+      }
+
+      const wanted = ref.replace(/\\/g, '/').toLowerCase()
+      const target = list.find((c) => {
+        const fileName = c.fileName.replace(/\\/g, '/').toLowerCase()
+        const named = `${c.name}.canvas`.toLowerCase()
+        const full = c.fullPath.replace(/\\/g, '/').toLowerCase()
+        return fileName === wanted || named === wanted || full === wanted || full.endsWith(`/${wanted}`)
+      })
+
+      if (!target) {
+        get().showToast(tIn(get().settings.locale, 'workspace.toast.subCanvasMissing', { name: ref }))
+        return
+      }
+
+      const curPath = get().activeCanvasPath
+      if (curPath && samePath(curPath, target.fullPath)) {
+        get().showToast(tIn(get().settings.locale, 'workspace.toast.alreadyInSubCanvas'))
+        return
+      }
+
+      if (curPath) {
+        const crumbs = get().canvasBreadcrumbs
+        // Cycle guard: navigating back to an existing ancestor truncates the
+        // breadcrumb trail instead of growing A -> B -> A -> B forever.
+        const existingIndex = crumbs.findIndex((c) => samePath(c.path, target.fullPath))
+        if (existingIndex !== -1) {
+          set({ canvasBreadcrumbs: crumbs.slice(0, existingIndex) })
+        } else {
+          const last = crumbs[crumbs.length - 1]
+          if (!(last && samePath(last.path, curPath))) {
+            const curName =
+              get().activeCanvasName ||
+              curPath.split(/[\\/]/).pop()?.replace(/\.canvas$/i, '') ||
+              tIn(get().settings.locale, 'app.untitledCanvas')
+            set({ canvasBreadcrumbs: [...crumbs, { path: curPath, name: curName }] })
+          }
+        }
+      }
+
+      await get().openCanvas(target.fullPath, { preserveBreadcrumbs: true })
+      get().showToast(tIn(get().settings.locale, 'workspace.toast.openedSubCanvas', { name: target.name }))
+    },
+
+    navigateBreadcrumb: async (index: number) => {
+      const crumbs = get().canvasBreadcrumbs
+      const target = crumbs[index]
+      if (!target) return
+      set({ canvasBreadcrumbs: crumbs.slice(0, index) })
+      await get().openCanvas(target.path, { preserveBreadcrumbs: true })
+      get().showToast(tIn(get().settings.locale, 'workspace.toast.backTo', { name: target.name }))
+    },
+
+    createSubCanvasLinkCard: async (x: number, y: number, name: string) => {
+      const folder = get().workspaceFolder
+      if (!folder) {
+        get().showToast(tIn(get().settings.locale, 'workspace.toast.openFirst'))
+        return
+      }
+      try {
+        await get().flushSaveNow()
+        const { summary } = await window.workbench.createCanvas(
+          folder,
+          name || tIn(get().settings.locale, 'workspace.defaultSubCanvasName')
+        )
+        const info = await window.workbench.listCanvases(folder)
+        set({ canvases: info.canvases })
+        get().addCardAt(Math.round(x), Math.round(y), {
+          title: summary.name,
+          linkedCanvasFile: summary.fileName,
+          colorPreset: 'slate'
+        })
+        get().showToast(tIn(get().settings.locale, 'workspace.toast.subCanvasCreated', { name: summary.name }))
+      } catch (err) {
+        get().showToast(err instanceof Error ? err.message : tIn(get().settings.locale, 'workspace.toast.subCanvasFailed'))
+      }
+    },
+
+    recordFedDoc: (canvasPath, doc) => {
+      const key = normalizePathKey(canvasPath)
+      if (!key) return
+      set((s) => ({ lastFedDocByCanvas: { ...s.lastFedDocByCanvas, [key]: doc } }))
+    },
+
+    clearFedDoc: (canvasPath) => {
+      const key = normalizePathKey(canvasPath)
+      if (!key) return
+      set((s) => {
+        if (!(key in s.lastFedDocByCanvas)) return {}
+        const next = { ...s.lastFedDocByCanvas }
+        delete next[key]
+        return { lastFedDocByCanvas: next }
+      })
     },
 
     handleExternalFsChange: async (event) => {
@@ -161,7 +287,7 @@ export function createWorkspaceSlice(
               edges,
               nextCid
             })
-            get().showToast('画布已同步外部更新')
+            get().showToast(tIn(get().settings.locale, 'workspace.toast.syncedExternal'))
           } catch {
             // Ignore transient read failure if external writer is mid-swap
           }
@@ -170,9 +296,11 @@ export function createWorkspaceSlice(
       }
 
       if (addedCanvases.length === 1) {
-        get().showToast(`检测到新画布「${addedCanvases[0].name}」`)
+        get().showToast(tIn(get().settings.locale, 'workspace.toast.newCanvasDetected', { name: addedCanvases[0].name }))
       } else if (addedCanvases.length > 1) {
-        get().showToast(`检测到 ${addedCanvases.length} 张新画布`)
+        get().showToast(
+          tIn(get().settings.locale, 'workspace.toast.newCanvasesDetected', { count: addedCanvases.length })
+        )
       }
     },
 
@@ -187,6 +315,7 @@ export function createWorkspaceSlice(
         canvases: info.canvases,
         activeCanvasPath: summary.fullPath,
         activeCanvasName: summary.name,
+        canvasBreadcrumbs: [],
         nodes,
         edges,
         nextCid,
@@ -197,7 +326,7 @@ export function createWorkspaceSlice(
         saveState: 'saved'
       })
       void window.workbench.setActiveCanvas(summary.fullPath, summary.name)
-      get().showToast(`已新建画布「${summary.name}」`)
+      get().showToast(tIn(get().settings.locale, 'workspace.toast.canvasCreated', { name: summary.name }))
     },
 
     renameCanvas: async (filePath: string, newName: string) => {
@@ -206,16 +335,27 @@ export function createWorkspaceSlice(
         const updated = await window.workbench.renameCanvas(filePath, newName)
         const folder = get().workspaceFolder
         const info = await window.workbench.listCanvases(folder)
-        set((s) => ({
-          canvases: info.canvases,
-          activeCanvasPath: s.activeCanvasPath === filePath ? updated.fullPath : s.activeCanvasPath,
-          activeCanvasName: s.activeCanvasPath === filePath ? updated.name : s.activeCanvasName
-        }))
+        set((s) => {
+          const wasActive = samePath(s.activeCanvasPath, filePath)
+          const oldKey = normalizePathKey(filePath)
+          const newKey = normalizePathKey(updated.fullPath)
+          const fedDocs = { ...s.lastFedDocByCanvas }
+          if (oldKey && oldKey !== newKey && oldKey in fedDocs) {
+            fedDocs[newKey] = fedDocs[oldKey]
+            delete fedDocs[oldKey]
+          }
+          return {
+            canvases: info.canvases,
+            activeCanvasPath: wasActive ? updated.fullPath : s.activeCanvasPath,
+            activeCanvasName: wasActive ? updated.name : s.activeCanvasName,
+            lastFedDocByCanvas: fedDocs
+          }
+        })
         if (samePath(get().activeCanvasPath, updated.fullPath)) {
           void window.workbench.setActiveCanvas(updated.fullPath, updated.name)
         }
       } catch (err) {
-        get().showToast(err instanceof Error ? err.message : '重命名失败')
+        get().showToast(err instanceof Error ? err.message : tIn(get().settings.locale, 'workspace.toast.renamed'))
       }
     },
 
@@ -229,6 +369,7 @@ export function createWorkspaceSlice(
           canvases: info.canvases,
           activeCanvasPath: summary.fullPath,
           activeCanvasName: summary.name,
+          canvasBreadcrumbs: [],
           nodes,
           edges,
           nextCid,
@@ -239,9 +380,9 @@ export function createWorkspaceSlice(
           saveState: 'saved'
         })
         void window.workbench.setActiveCanvas(summary.fullPath, summary.name)
-        get().showToast(`已创建副本「${summary.name}」`)
+        get().showToast(tIn(get().settings.locale, 'workspace.toast.duplicated', { name: summary.name }))
       } catch (err) {
-        get().showToast(err instanceof Error ? err.message : '复制画布失败')
+        get().showToast(err instanceof Error ? err.message : tIn(get().settings.locale, 'workspace.toast.duplicateFailed'))
       }
     },
 
@@ -249,7 +390,7 @@ export function createWorkspaceSlice(
       try {
         const list = get().canvases
         if (list.length <= 1) {
-          get().showToast('至少需要保留一张画布，无法全部删除')
+          get().showToast(tIn(get().settings.locale, 'workspace.toast.keepOneCanvas'))
           return
         }
 
@@ -274,14 +415,18 @@ export function createWorkspaceSlice(
           if (info.canvases.length > 0) {
             await get().openCanvas(info.canvases[0].fullPath, { skipSaveCurrent: true })
           } else {
-            await get().createCanvas('未命名画布')
+            await get().createCanvas(tIn(get().settings.locale, 'workspace.defaultCanvasName'))
           }
         }
-        get().showToast(`已将「${targetSummary?.name ?? '画布'}」移至回收站`)
+        get().showToast(
+          tIn(get().settings.locale, 'workspace.toast.trashed', {
+            name: targetSummary?.name ?? tIn(get().settings.locale, 'app.untitledCanvas')
+          })
+        )
       } catch (err) {
         // Re-sync in case delete failed after detaching activeCanvasPath
         await get().syncAfterFileSystemMutation()
-        get().showToast(err instanceof Error ? err.message : '删除画布失败')
+        get().showToast(err instanceof Error ? err.message : tIn(get().settings.locale, 'workspace.toast.deleteFailed'))
       }
     },
 
@@ -294,14 +439,17 @@ export function createWorkspaceSlice(
       saveCtrl.cancelPendingSave()
       const s = get()
       if (!s.activeCanvasPath) return
+      const revisionAtStart = saveCtrl.getRevision()
       set({ saveState: 'saving' })
       try {
         const doc = flowToRawDoc(s.nodes, s.edges, s.nextCid)
         await window.workbench.saveCanvas(s.activeCanvasPath, doc)
         set((prev) => ({
-          saveState: 'saved',
+          // Race guard: edits that landed while the IPC write was in flight
+          // must keep the canvas dirty instead of marking a stale write saved.
+          saveState: saveCtrl.getRevision() === revisionAtStart ? 'saved' : 'dirty',
           canvases: prev.canvases.map((c) =>
-            c.fullPath === prev.activeCanvasPath
+            samePath(c.fullPath, prev.activeCanvasPath)
               ? { ...c, nodeCount: prev.nodes.length, updatedAt: Date.now() }
               : c
           )

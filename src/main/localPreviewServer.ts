@@ -49,7 +49,7 @@ export class LocalPreviewServer {
           this.port = addr.port
           resolve(this.port)
         } else {
-          reject(new Error('无法获取本地预览服务端口'))
+          reject(new Error('Unable to acquire a local preview port'))
         }
       })
     })
@@ -123,14 +123,14 @@ export class LocalPreviewServer {
     const rootLower = root.toLowerCase()
     const resolvedLower = resolved.toLowerCase()
     if (resolvedLower !== rootLower && !resolvedLower.startsWith(rootLower + path.sep)) {
-      throw new Error('路径超出当前工作区范围')
+      throw new Error('Path escapes the current workspace')
     }
 
     let finalPath = resolved
     if (fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()) {
       const idx = path.join(resolved, 'index.html')
       if (!fs.existsSync(idx)) {
-        throw new Error('该目录中未找到 index.html')
+        throw new Error('No index.html found in this directory')
       }
       finalPath = idx
     }

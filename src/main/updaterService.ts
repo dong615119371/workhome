@@ -74,7 +74,7 @@ export class UpdaterService {
           currentVersion: meta.version,
           repoSlug: meta.repoSlug,
           checkedAt,
-          message: '该 GitHub 仓库暂未发布正式 Release'
+          message: 'This GitHub repository has no published release yet'
         }
       }
 
@@ -84,7 +84,7 @@ export class UpdaterService {
           currentVersion: meta.version,
           repoSlug: meta.repoSlug,
           checkedAt,
-          message: 'GitHub API 请求受限，请稍后再试或直接访问 Release 页面'
+          message: 'GitHub API rate limit hit — retry later or open the release page directly'
         }
       }
 
@@ -94,7 +94,7 @@ export class UpdaterService {
           currentVersion: meta.version,
           repoSlug: meta.repoSlug,
           checkedAt,
-          message: `检查更新失败（HTTP ${res.status}）`
+          message: `Update check failed (HTTP ${res.status})`
         }
       }
 
@@ -115,8 +115,8 @@ export class UpdaterService {
         repoSlug: meta.repoSlug,
         checkedAt,
         message: isAbort
-          ? '连接 GitHub 超时，请检查网络或系统代理设置'
-          : `检查更新失败：${err instanceof Error ? err.message : String(err)}`
+          ? 'Timed out connecting to GitHub — check your network or proxy settings'
+          : `Update check failed: ${err instanceof Error ? err.message : String(err)}`
       }
     } finally {
       clearTimeout(timer)
@@ -128,10 +128,10 @@ export class UpdaterService {
     onProgress: (event: UpdateDownloadProgressEvent) => void
   ): Promise<UpdateDownloadProgressEvent> {
     if (this.downloading) {
-      throw new Error('已有更新包正在下载中，请稍候')
+      throw new Error('An update download is already in progress')
     }
     if (!release.assetUrl || !release.assetUrl.startsWith('https://')) {
-      throw new Error('当前 Release 未提供可用的 HTTPS 安装包，请前往网页手动下载')
+      throw new Error('This release has no HTTPS installer asset — download it manually from the release page')
     }
 
     const updatesDir = this.getUpdatesDir()
@@ -153,7 +153,7 @@ export class UpdaterService {
         signal: controller.signal
       })
       if (!res.ok || !res.body) {
-        throw new Error(`下载失败（HTTP ${res.status}）`)
+        throw new Error(`Download failed (HTTP ${res.status})`)
       }
 
       const headerLen = Number(res.headers.get('content-length') || '0')
@@ -194,7 +194,7 @@ export class UpdaterService {
       }
 
       if (receivedBytes <= 0) {
-        throw new Error('下载文件为空，请重试')
+        throw new Error('Downloaded file is empty — please retry')
       }
 
       fs.renameSync(tmpPath, targetPath)
@@ -216,10 +216,10 @@ export class UpdaterService {
       }
       const message =
         err instanceof Error && err.name === 'AbortError'
-          ? '下载超时，请检查网络后重试'
+          ? 'Download timed out — check your network and retry'
           : err instanceof Error
             ? err.message
-            : '下载更新失败'
+            : 'Failed to download the update'
       const errEvent: UpdateDownloadProgressEvent = {
         status: 'error',
         version: release.version,
@@ -239,7 +239,7 @@ export class UpdaterService {
   revealDownloadedUpdate(filePath: string): void {
     const safePath = assertInsideWorkspace(this.getUpdatesDir(), filePath)
     if (!fs.existsSync(safePath)) {
-      throw new Error('更新包文件不存在，请重新下载')
+      throw new Error('Update package not found — download it again')
     }
     shell.showItemInFolder(safePath)
   }
@@ -248,7 +248,7 @@ export class UpdaterService {
     const updatesDir = this.getUpdatesDir()
     const safePath = assertInsideWorkspace(updatesDir, filePath)
     if (!fs.existsSync(safePath)) {
-      throw new Error('更新包文件不存在，请重新下载')
+      throw new Error('Update package not found — download it again')
     }
 
     // Never overwrite project source in dev mode; only auto-extract in packaged Windows portable builds
@@ -261,7 +261,7 @@ export class UpdaterService {
       return {
         ok: true,
         mode: 'revealed',
-        message: '已在资源管理器中定位更新包，请解压覆盖便携版目录完成更新'
+        message: 'Update package revealed in File Explorer — extract it over the portable app folder to finish'
       }
     }
 
@@ -315,7 +315,7 @@ export class UpdaterService {
     return {
       ok: true,
       mode: 'restarting',
-      message: '正在退出并自动替换为新版本，片刻后将重新启动 Workhome'
+      message: 'Exiting to install the new version — Workhome will restart shortly'
     }
   }
 }

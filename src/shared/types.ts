@@ -222,7 +222,15 @@ export type EdgePortMode = 'locked' | 'auto'
 
 export type GridSnapMode = 'off' | 'drop' | 'live'
 
+export type UiLocale = 'auto' | 'zh-CN' | 'en'
+
+export type TerminalComposerSendKey = 'ctrl-enter' | 'enter'
+
+export type FeedScopeMode = 'full' | 'diff' | 'selected'
+
 export interface WorkbenchSettings {
+  // 语言
+  locale: UiLocale
   // 外观与画布
   showDotGrid: boolean
   scrollMode: 'zoom' | 'pan'
@@ -245,30 +253,41 @@ export interface WorkbenchSettings {
   terminalLineHeight: number
   terminalUseWebgl: boolean
   terminalShell: string
+  terminalComposerEnabled: boolean
+  terminalComposerSendKey: TerminalComposerSendKey
+  terminalComposerClearOnStage: boolean
   // 编译与投喂
   compileMode: CompileMode
+  feedScopeMode: FeedScopeMode
   maxBodyChars: number
   injectionTemplateId: string
   customInjectionTemplate: string
   autoSubmitOnFeed: boolean
 }
 
-export const TERMINAL_FONT_PRESETS: { label: string; value: string }[] = [
+export interface TerminalFontPreset {
+  /** Stable id mapped to an i18n label key in the settings UI. */
+  id: string
+  value: string
+}
+
+export const TERMINAL_FONT_PRESETS: TerminalFontPreset[] = [
   {
-    label: 'Maple Mono Normal NF CN（推荐 · 中英2:1）',
+    id: 'maple',
     value: '"Maple Mono Normal NF CN", "JetBrainsMono NF", Consolas, monospace'
   },
   {
-    label: 'JetBrainsMono NF',
+    id: 'jetbrains',
     value: '"JetBrainsMono NF", "Maple Mono Normal NF CN", "Microsoft YaHei UI", monospace'
   },
   {
-    label: 'Consolas（系统默认）',
+    id: 'consolas',
     value: 'Consolas, "Microsoft YaHei UI", monospace'
   }
 ]
 
 export const DEFAULT_WORKBENCH_SETTINGS: WorkbenchSettings = {
+  locale: 'auto',
   showDotGrid: true,
   scrollMode: 'zoom',
   canvasDragMode: 'pan',
@@ -288,10 +307,14 @@ export const DEFAULT_WORKBENCH_SETTINGS: WorkbenchSettings = {
   terminalLineHeight: 1.18,
   terminalUseWebgl: true,
   terminalShell: '',
+  terminalComposerEnabled: false,
+  terminalComposerSendKey: 'ctrl-enter',
+  terminalComposerClearOnStage: true,
   compileMode: 'concise',
+  feedScopeMode: 'full',
   maxBodyChars: 1200,
   injectionTemplateId: 'generic',
-  customInjectionTemplate: '请读取 {rel} 并按其中的结构与关系推进。',
+  customInjectionTemplate: '',
   autoSubmitOnFeed: true
 }
 
@@ -301,28 +324,6 @@ export interface InjectionTemplate {
   template: string
   description: string
 }
-
-export const DEFAULT_INJECTION_TEMPLATES: InjectionTemplate[] = [
-  {
-    id: 'generic',
-    name: '通用短引用（推荐）',
-    template:
-      '请先读取 {rel}，结合其中的结构与关系网继续推进。如需往白板新开画布、并排落图或批注，先运行 workhome guide。',
-    description: '兼容 agy / opencode / pi / claude 等全部终端 Agent，并提示 AI 按需使用 workhome guide 双向落图'
-  },
-  {
-    id: 'at-ref',
-    name: '@路径引用',
-    template: '@{rel} 请按这份画布结构与约束推进下一步。',
-    description: '适用于支持 @文件路径 自动上下文展开的终端 Agent'
-  },
-  {
-    id: 'path-only',
-    name: '仅发送相对路径',
-    template: '{rel}',
-    description: '只把编译产物路径填入命令行，不附带额外指令'
-  }
-]
 
 /**
  * Helper to parse title & body cleanly from a JSON Canvas text node,

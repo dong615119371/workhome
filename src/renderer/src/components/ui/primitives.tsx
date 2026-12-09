@@ -4,6 +4,7 @@ import * as TooltipPrimitive from '@radix-ui/react-tooltip'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { X } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useT } from '@/lib/i18n'
 
 const buttonVariants = cva(
   'inline-flex shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--border-focus)] disabled:pointer-events-none disabled:opacity-45 cursor-pointer',
@@ -93,6 +94,7 @@ export function Sheet({
   children: React.ReactNode
   footer?: React.ReactNode
 }): React.JSX.Element {
+  const { t } = useT()
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -110,7 +112,7 @@ export function Sheet({
               )}
             </div>
             <Dialog.Close asChild>
-              <Button variant="ghost" size="icon" aria-label="关闭">
+              <Button variant="ghost" size="icon" aria-label={t('common.close')}>
                 <X className="h-4 w-4" />
               </Button>
             </Dialog.Close>

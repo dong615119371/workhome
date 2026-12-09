@@ -12,6 +12,11 @@ import {
 } from '@shared/types'
 import type { GraphSnapshot, WorkbenchEdge, WorkbenchNode } from './types'
 
+function fileNameTitle(file: string, stripExtension = false): string {
+  const base = file.split(/[\\/]/).pop() ?? file
+  return stripExtension ? base.replace(/\.[^./\\]+$/, '') : base
+}
+
 export function cloneSnapshot(nodes: WorkbenchNode[], edges: WorkbenchEdge[]): GraphSnapshot {
   return {
     nodes: nodes.map((n) => ({
@@ -50,6 +55,18 @@ export function rawDocToFlow(doc: CanvasDoc): {
     }
 
     const { title, body } = extractNodeTitleAndBody(n)
+    const linkedCanvasFile =
+      n.type === 'file' && n.file && /\.canvas$/i.test(n.file) ? n.file : undefined
+    const rawFile =
+      n.type === 'file' && n.file && n.file !== linkedCanvasFile ? n.file : undefined
+    const rawUrl = n.type === 'link' ? n.url : undefined
+    // Preserve non-.canvas Obsidian file & link nodes instead of flattening
+    // them into plain text (data safety for interoperability).
+    const fallbackTitle = linkedCanvasFile
+      ? fileNameTitle(linkedCanvasFile, true)
+      : rawFile
+        ? fileNameTitle(rawFile)
+        : (rawUrl ?? '')
     return {
       id: n.id,
       type: 'card',
@@ -58,11 +75,14 @@ export function rawDocToFlow(doc: CanvasDoc): {
       height: Math.max(88, Math.round(n.height ?? 130)),
       data: {
         cid,
-        title,
+        title: title || fallbackTitle,
         body,
         tag: n['x-wb']?.tag,
         colorPreset: n['x-wb']?.colorPreset ?? 'none',
-        collapsed: n['x-wb']?.collapsed ?? false
+        collapsed: n['x-wb']?.collapsed ?? false,
+        ...(linkedCanvasFile ? { linkedCanvasFile } : {}),
+        ...(rawFile ? { rawNodeType: 'file' as const, rawFile } : {}),
+        ...(rawUrl ? { rawNodeType: 'link' as const, rawUrl } : {})
       }
     }
   })
@@ -101,14 +121,35 @@ export function flowToRawDoc(
   const rawNodes: CanvasNodeRaw[] = nodes.map((n) => {
     const w = Math.round(n.measured?.width ?? n.width ?? 260)
     const h = Math.round(n.measured?.height ?? n.height ?? 130)
+    const linkedCanvasFile = n.data.linkedCanvasFile
+    const rawFile = n.data.rawNodeType === 'file' ? n.data.rawFile : undefined
+    const rawUrl = n.data.rawNodeType === 'link' ? n.data.rawUrl : undefined
+    let nodeType: CanvasNodeRaw['type'] = 'text'
+    let file: string | undefined
+    let url: string | undefined
+    let text: string | undefined
+    if (linkedCanvasFile) {
+      nodeType = 'file'
+      file = linkedCanvasFile
+    } else if (rawFile) {
+      nodeType = 'file'
+      file = rawFile
+    } else if (rawUrl) {
+      nodeType = 'link'
+      url = rawUrl
+    } else {
+      text = serializeNodeMarkdownText(n.data.title, n.data.body)
+    }
     return {
       id: n.id,
-      type: 'text',
+      type: nodeType,
+      ...(file ? { file } : {}),
+      ...(url ? { url } : {}),
       x: Math.round(n.position.x),
       y: Math.round(n.position.y),
       width: w,
       height: h,
-      text: serializeNodeMarkdownText(n.data.title, n.data.body),
+      ...(text !== undefined ? { text } : {}),
       'x-wb': {
         cid: n.data.cid,
         title: n.data.title,

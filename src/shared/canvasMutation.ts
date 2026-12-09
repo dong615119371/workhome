@@ -116,7 +116,7 @@ export function validateCardColor(raw?: string): CardColorPreset {
   if ((VALID_CARD_COLORS as readonly string[]).includes(raw)) {
     return raw as CardColorPreset
   }
-  throw new Error(`无效卡片色标 "${raw}"，可选值：${VALID_CARD_COLORS.join(' | ')}`)
+  throw new Error(`Invalid card color "${raw}". Valid values: ${VALID_CARD_COLORS.join(' | ')}`)
 }
 
 export function validateEdgeColor(raw?: string): EdgeColorPreset {
@@ -124,7 +124,7 @@ export function validateEdgeColor(raw?: string): EdgeColorPreset {
   if ((VALID_EDGE_COLORS as readonly string[]).includes(raw)) {
     return raw as EdgeColorPreset
   }
-  throw new Error(`无效连线颜色 "${raw}"，可选值：${VALID_EDGE_COLORS.join(' | ')}`)
+  throw new Error(`Invalid edge color "${raw}". Valid values: ${VALID_EDGE_COLORS.join(' | ')}`)
 }
 
 export function validateEdgePattern(raw?: string): EdgeStrokePattern {
@@ -132,7 +132,7 @@ export function validateEdgePattern(raw?: string): EdgeStrokePattern {
   if ((VALID_EDGE_PATTERNS as readonly string[]).includes(raw)) {
     return raw as EdgeStrokePattern
   }
-  throw new Error(`无效连线线型 "${raw}"，可选值：${VALID_EDGE_PATTERNS.join(' | ')}`)
+  throw new Error(`Invalid edge pattern "${raw}". Valid values: ${VALID_EDGE_PATTERNS.join(' | ')}`)
 }
 
 export function validateCanvasSide(raw?: string): CanvasSide | undefined {
@@ -140,7 +140,7 @@ export function validateCanvasSide(raw?: string): CanvasSide | undefined {
   if ((VALID_CANVAS_SIDES as readonly string[]).includes(raw)) {
     return raw as CanvasSide
   }
-  throw new Error(`无效锚点方向 "${raw}"，可选值：${VALID_CANVAS_SIDES.join(' | ')}`)
+  throw new Error(`Invalid anchor side "${raw}". Valid values: ${VALID_CANVAS_SIDES.join(' | ')}`)
 }
 
 function collectUsedCids(nodes: CanvasNodeRaw[]): Set<string> {
@@ -209,16 +209,16 @@ function assertNonDestructiveAppend(before: CanvasDoc, after: CanvasDoc): void {
   const prevNodes = before.nodes ?? []
   const prevEdges = before.edges ?? []
   if (after.nodes.length < prevNodes.length || after.edges.length < prevEdges.length) {
-    throw new Error('非破坏性守卫触发：禁止删除已有卡片或连线')
+    throw new Error('Non-destructive guard: deleting existing cards or edges is not allowed')
   }
   for (let i = 0; i < prevNodes.length; i += 1) {
     if (JSON.stringify(after.nodes[i]) !== JSON.stringify(prevNodes[i])) {
-      throw new Error(`非破坏性守卫触发：已有卡片 ${prevNodes[i].id} 不允许被修改`)
+      throw new Error(`Non-destructive guard: existing card ${prevNodes[i].id} may not be modified`)
     }
   }
   for (let i = 0; i < prevEdges.length; i += 1) {
     if (JSON.stringify(after.edges[i]) !== JSON.stringify(prevEdges[i])) {
-      throw new Error(`非破坏性守卫触发：已有连线 ${prevEdges[i].id} 不允许被修改`)
+      throw new Error(`Non-destructive guard: existing edge ${prevEdges[i].id} may not be modified`)
     }
   }
 }
@@ -312,7 +312,7 @@ export function appendSubgraphToDoc(
   const cards = spec.cards ?? []
   const edges = spec.edges ?? []
   if (cards.length === 0 && edges.length === 0) {
-    throw new Error('批量写入内容为空：至少需要提供 1 张卡片或 1 条连线')
+    throw new Error('Empty batch: provide at least 1 card or 1 edge')
   }
 
   const prevNodes = baseDoc.nodes ?? []
@@ -337,17 +337,17 @@ export function appendSubgraphToDoc(
     const title = (card.title ?? '').trim()
     const body = card.body ?? ''
     if (!title && !body.trim()) {
-      throw new Error(`第 ${idx + 1} 张卡片缺少 title 或 body`)
+      throw new Error(`Card ${idx + 1} requires a title or body`)
     }
     const color = validateCardColor(card.color)
     let cid: string
     if (card.cid) {
       const norm = normalizeCardCid(card.cid)
       if (!norm) {
-        throw new Error(`无效卡片编号 "${card.cid}"（需为单字母 + 0~999，如 B1、A0）`)
+        throw new Error(`Invalid card id "${card.cid}" (single letter + 0..999, e.g. B1, A0)`)
       }
       if (usedCids.has(norm)) {
-        throw new Error(`卡片编号 ${norm} 已存在，禁止覆盖已有卡片`)
+        throw new Error(`Card id ${norm} already exists; overwriting existing cards is not allowed`)
       }
       cid = norm
     } else {
@@ -363,7 +363,7 @@ export function appendSubgraphToDoc(
     const key = card.ref?.trim() || cid
     if (card.ref?.trim()) {
       if (refToKey.has(card.ref.trim())) {
-        throw new Error(`批量卡片中存在重复 ref: "${card.ref.trim()}"`)
+        throw new Error(`Duplicate ref in batch cards: "${card.ref.trim()}"`)
       }
       refToKey.set(card.ref.trim(), key)
     }
@@ -473,14 +473,14 @@ export function appendSubgraphToDoc(
   edges.forEach((edgeSpec, idx) => {
     const fromNode = resolveNodeByRef(allNodes, edgeSpec.from, batchRefMap)
     if (!fromNode) {
-      throw new Error(`连线起点未找到卡片："${edgeSpec.from}"`)
+      throw new Error(`Edge start card not found: "${edgeSpec.from}"`)
     }
     const toNode = resolveNodeByRef(allNodes, edgeSpec.to, batchRefMap)
     if (!toNode) {
-      throw new Error(`连线终点未找到卡片："${edgeSpec.to}"`)
+      throw new Error(`Edge end card not found: "${edgeSpec.to}"`)
     }
     if (fromNode.id === toNode.id) {
-      throw new Error(`禁止创建自环连线："${edgeSpec.from}" -> "${edgeSpec.to}"`)
+      throw new Error(`Self-loop edges are not allowed: "${edgeSpec.from}" -> "${edgeSpec.to}"`)
     }
     const dedupKey = `${fromNode.id}::${toNode.id}::${(edgeSpec.label ?? '').trim()}`
     if (existingEdgeKeys.has(dedupKey)) {
@@ -517,7 +517,7 @@ export function appendCardToDoc(
   const title = (spec.title ?? '').trim()
   const body = spec.body ?? ''
   if (!title && !body.trim()) {
-    throw new Error('卡片至少需要提供 title 或 body')
+    throw new Error('A card requires a title or body')
   }
 
   let x = spec.x
@@ -532,7 +532,7 @@ export function appendCardToDoc(
     if (spec.near) {
       nearNode = resolveNodeByRef(prevNodes, spec.near)
       if (!nearNode) {
-        throw new Error(`--near 目标卡片未找到："${spec.near}"`)
+        throw new Error(`--near target card not found: "${spec.near}"`)
       }
     }
     const spot = findFreeSpot(prevNodes, size, { nearNode })

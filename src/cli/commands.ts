@@ -85,6 +85,8 @@ function formatError(message: string, asJson: boolean, code = 'ERROR'): string {
   return `Error: ${message}\n`
 }
 
+const LIST_JOINER = ', '
+
 function samePath(a: string | null | undefined, b: string | null | undefined): boolean {
   if (!a || !b) return false
   return path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
@@ -137,8 +139,10 @@ function resolveCanvasPath(
     )
     if (matched) return matched.fullPath
 
-    const available = info.canvases.map((c) => c.name).join('、') || '（空）'
-    throw new Error(`未找到画布「${rawRef}」。当前工作区可用画布：${available}`)
+    const available = info.canvases.map((c) => c.name).join(LIST_JOINER) || '(none)'
+    throw new Error(
+      `Canvas "${rawRef}" not found. Available canvases in this workspace: ${available}`
+    )
   }
 
   // 3. Explicit env active canvas
@@ -166,20 +170,20 @@ function resolveCanvasPath(
 
   if (info.canvases.length === 0) {
     throw new Error(
-      `工作区 ${workspaceFolder} 下尚无 .canvas 文件；请先执行 \`workhome canvas create <名称>\``
+      `No .canvas file found in workspace ${workspaceFolder}. Run \`workhome canvas create <name>\` first.`
     )
   }
 
-  const names = info.canvases.map((c) => c.name).join('、')
+  const names = info.canvases.map((c) => c.name).join(LIST_JOINER)
   throw new Error(
-    `当前未指定活动画布且工作区存在多张画布，请通过 --canvas <名称> 指定：${names}`
+    `No active canvas is selected and this workspace has multiple canvases. Specify one with --canvas <name>: ${names}`
   )
 }
 
 function parseLayoutDirection(raw?: string): LayoutDirection {
   if (!raw) return 'lr'
   if (raw === 'lr' || raw === 'tb' || raw === 'grid') return raw
-  throw new Error(`无效排版方向 "${raw}"，可选值：lr | tb | grid`)
+  throw new Error(`Invalid layout direction "${raw}" (expected: lr | tb | grid)`)
 }
 
 function readBatchPayload(
@@ -197,7 +201,7 @@ function readBatchPayload(
   } else if (filePath !== undefined) {
     const resolved = path.resolve(cwd, filePath)
     if (!fs.existsSync(resolved)) {
-      throw new Error(`JSON 文件不存在：${resolved}`)
+      throw new Error(`JSON file not found: ${resolved}`)
     }
     rawJson = fs.readFileSync(resolved, 'utf8')
   } else if (useStdin || (stdinText && stdinText.trim().length > 0)) {
@@ -207,23 +211,23 @@ function readBatchPayload(
   if (rawJson === undefined) return null
   const trimmed = rawJson.trim()
   if (!trimmed) {
-    throw new Error('传入的批量 JSON 内容为空')
+    throw new Error('Batch JSON payload is empty')
   }
   let parsed: unknown
   try {
     parsed = JSON.parse(trimmed)
   } catch (err) {
-    throw new Error(`JSON 解析失败：${err instanceof Error ? err.message : String(err)}`)
+    throw new Error(`Failed to parse JSON: ${err instanceof Error ? err.message : String(err)}`)
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('批量 JSON 顶层必须是对象，格式为 { "cards": [...], "edges": [...] }')
+    throw new Error('Batch JSON must be an object shaped like { "cards": [...], "edges": [...] }')
   }
   const obj = parsed as Record<string, unknown>
   if (obj.cards !== undefined && !Array.isArray(obj.cards)) {
-    throw new Error('批量 JSON 中 "cards" 必须是数组')
+    throw new Error('Batch JSON field "cards" must be an array')
   }
   if (obj.edges !== undefined && !Array.isArray(obj.edges)) {
-    throw new Error('批量 JSON 中 "edges" 必须是数组')
+    throw new Error('Batch JSON field "edges" must be an array')
   }
   return obj as BatchGraphSpec
 }
@@ -395,9 +399,9 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         }))
       }
       const text = [
-        `工作区: ${workspaceFolder}`,
-        `活动画布: ${payload.activeCanvasName ?? '（未指定）'}`,
-        `画布数: ${payload.canvasCount}`,
+        `Workspace: ${workspaceFolder}`,
+        `Active canvas: ${payload.activeCanvasName ?? '(none)'}`,
+        `Canvas count: ${payload.canvasCount}`,
         ...payload.canvases.map(
           (c) => `  ${c.isActive ? '*' : '-'} ${c.name} (${c.nodeCount} cards)`
         )
@@ -416,7 +420,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         }))
         const text =
           items.length === 0
-            ? '工作区暂无画布'
+            ? 'No canvases in this workspace'
             : items
                 .map((c) => `${c.isActive ? '*' : ' '} ${c.name}\t(${c.nodeCount} cards)\t${c.fileName}`)
                 .join('\n')
@@ -439,9 +443,9 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         const edges = summary.edges as Array<{ fromCid: string; toCid: string; label: string }>
         const bounds = summary.bounds as { recommendedAppendX: number; empty: boolean }
         const text = [
-          `画布: ${summary.canvasName} (${summary.cardCount} cards, ${summary.edgeCount} edges)`,
-          `推荐右侧追加起始 X: ${bounds.recommendedAppendX}`,
-          ...cards.map((c) => `  [${c.cid}] ${c.title || '(无标题)'} (${c.color})`),
+          `Canvas: ${summary.canvasName} (${summary.cardCount} cards, ${summary.edgeCount} edges)`,
+          `Recommended append start X: ${bounds.recommendedAppendX}`,
+          ...cards.map((c) => `  [${c.cid}] ${c.title || '(untitled)'} (${c.color})`),
           ...edges.map((e) => `  ${e.fromCid} -> ${e.toCid}${e.label ? ` : ${e.label}` : ''}`)
         ].join('\n')
         return { exitCode: 0, stdout: formatOut(summary, asJson, text), stderr: '' }
@@ -456,7 +460,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         const doc = readCanvasFile(canvasPath, workspaceFolder)
         const modeRaw = getStringFlag(parsed.flags, 'mode') ?? 'concise'
         if (modeRaw !== 'concise' && modeRaw !== 'verbose') {
-          throw new Error(`无效 --mode "${modeRaw}"，可选值：concise | verbose`)
+          throw new Error(`Invalid --mode "${modeRaw}" (expected: concise | verbose)`)
         }
         const maxBodyChars = getNumberFlag(parsed.flags, 'max-body') ?? 1200
         const canvasName = path.basename(canvasPath, path.extname(canvasPath))
@@ -485,7 +489,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
       if (action === 'create') {
         const desiredName = rest[0] ?? getStringFlag(parsed.flags, 'name')
         if (!desiredName || !desiredName.trim()) {
-          throw new Error('请提供新画布名称：workhome canvas create <名称>')
+          throw new Error('Missing new canvas name: workhome canvas create <name>')
         }
         fs.mkdirSync(workspaceFolder, { recursive: true })
         const base = sanitizeCanvasBaseName(desiredName)
@@ -494,7 +498,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         if (fs.existsSync(path.join(workspaceFolder, candidate))) {
           if (!allowSuffix) {
             throw new Error(
-              `画布「${candidate}」已存在，CLI 禁止覆盖已有画布；请换一个名称或加 --allow-suffix 自动编号`
+              `Canvas "${candidate}" already exists. The CLI refuses to overwrite existing canvases; pick another name or pass --allow-suffix to auto-number`
             )
           }
           let suffix = 2
@@ -539,7 +543,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
           addedCards,
           addedEdges
         }
-        const text = `已创建新画布「${payload.canvasName}」（${payload.addedCardCount} 张卡片，${payload.addedEdgeCount} 条连线） -> ${targetPath}`
+        const text = `Created canvas "${payload.canvasName}" (${payload.addedCardCount} cards, ${payload.addedEdgeCount} edges) -> ${targetPath}`
         return { exitCode: 0, stdout: formatOut(payload, asJson, text), stderr: '' }
       }
 
@@ -559,7 +563,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
             path.join(path.dirname(sourcePath), fileName)
           )
           if (fs.existsSync(targetPath)) {
-            throw new Error(`目标画布「${fileName}」已存在，CLI 禁止覆盖已有画布`)
+            throw new Error(`Target canvas "${fileName}" already exists; the CLI refuses to overwrite existing canvases`)
           }
           const doc = readCanvasFile(sourcePath, workspaceFolder)
           saveCanvasFile(targetPath, doc, workspaceFolder)
@@ -583,7 +587,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         }
         return {
           exitCode: 0,
-          stdout: formatOut(payload, asJson, `已无损复制画布为「${resultName}」 -> ${resultPath}`),
+          stdout: formatOut(payload, asJson, `Duplicated canvas losslessly to "${resultName}" -> ${resultPath}`),
           stderr: ''
         }
       }
@@ -597,7 +601,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         const batch = readBatchPayload(parsed.flags, cwd, io.stdinText)
         if (!batch) {
           throw new Error(
-            '请通过 --stdin、--file <path> 或 --data <json> 提供要追加的卡片与连线 JSON（可用 `workhome schema` 查看格式）'
+            'Provide the cards and edges JSON to append via --stdin, --file <path>, or --data <json> (see `workhome schema` for the format)'
           )
         }
         const baseDoc = readCanvasFile(canvasPath, workspaceFolder)
@@ -619,7 +623,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
           addedEdges: applied.addedEdges
         }
         const text = [
-          `已在「${payload.canvasName}」右侧空白区非破坏性追加 ${payload.addedCardCount} 张卡片、${payload.addedEdgeCount} 条连线：`,
+          `Non-destructively appended ${payload.addedCardCount} cards and ${payload.addedEdgeCount} edges into empty space to the right of "${payload.canvasName}":`,
           ...applied.addedCards.map((c) => `  + [${c.cid}] ${c.title} (${c.color}) @ (${c.x}, ${c.y})`),
           ...applied.addedEdges.map(
             (e) => `  + ${e.fromCid} -> ${e.toCid}${e.label ? ` : ${e.label}` : ''} (${e.color}/${e.pattern})`
@@ -628,7 +632,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         return { exitCode: 0, stdout: formatOut(payload, asJson, text), stderr: '' }
       }
 
-      throw new Error(`未知 canvas 子命令 "${action ?? ''}"；运行 \`workhome --help\` 查看全部命令`)
+      throw new Error(`Unknown canvas subcommand "${action ?? ''}"; run \`workhome --help\` for all commands`)
     }
 
     if (resource === 'card') {
@@ -656,8 +660,8 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         if (filterPrefix) cards = cards.filter((c) => c.cid.toUpperCase().startsWith(filterPrefix))
         const text =
           cards.length === 0
-            ? '无匹配卡片'
-            : cards.map((c) => `[${c.cid}] ${c.title || '(无标题)'} (${c.color})`).join('\n')
+            ? 'No matching cards'
+            : cards.map((c) => `[${c.cid}] ${c.title || '(untitled)'} (${c.color})`).join('\n')
         return {
           exitCode: 0,
           stdout: formatOut({ canvasPath, count: cards.length, cards }, asJson, text),
@@ -667,9 +671,9 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
 
       if (action === 'get') {
         const ref = rest[0]
-        if (!ref) throw new Error('请指定卡片编号或 ID：workhome card get <cid|id>')
+        if (!ref) throw new Error('Missing card CID or node ID: workhome card get <cid|id>')
         const node = resolveNodeByRef(doc.nodes ?? [], ref)
-        if (!node) throw new Error(`未找到卡片："${ref}"`)
+        if (!node) throw new Error(`Card not found: "${ref}"`)
         const summary = summarizeDocForRead(canvasPath, doc)
         const card = (summary.cards as Array<{ id: string; cid: string; title: string; body: string }>).find(
           (c) => c.id === node.id
@@ -686,7 +690,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         const payload = { canvasPath, card, incoming, outgoing }
         const text = [
           `[${card.cid}] ${card.title}`,
-          card.body ? card.body : '（无正文）',
+          card.body ? card.body : '(no body)',
           ...incoming.map((e) => `  <- ${e.fromCid}${e.label ? ` (${e.label})` : ''}`),
           ...outgoing.map((e) => `  -> ${e.toCid}${e.label ? ` (${e.label})` : ''}`)
         ].join('\n')
@@ -713,11 +717,11 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         })
         saveCanvasFile(canvasPath, res.nextDoc, workspaceFolder)
         const payload = { ok: true, action: 'card.add', canvasPath, card: res.card }
-        const text = `已追加卡片 [${res.card.cid}] ${res.card.title} (${res.card.color}) @ (${res.card.x}, ${res.card.y})`
+        const text = `Added card [${res.card.cid}] ${res.card.title} (${res.card.color}) @ (${res.card.x}, ${res.card.y})`
         return { exitCode: 0, stdout: formatOut(payload, asJson, text), stderr: '' }
       }
 
-      throw new Error(`未知 card 子命令 "${action ?? ''}"；运行 \`workhome --help\` 查看全部命令`)
+      throw new Error(`Unknown card subcommand "${action ?? ''}"; run \`workhome --help\` for all commands`)
     }
 
     if (resource === 'edge') {
@@ -733,7 +737,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         let targetNode: CanvasNodeRaw | undefined
         if (nodeFilter) {
           targetNode = resolveNodeByRef(doc.nodes ?? [], nodeFilter)
-          if (!targetNode) throw new Error(`未找到筛选卡片："${nodeFilter}"`)
+          if (!targetNode) throw new Error(`Filter card not found: "${nodeFilter}"`)
         }
         const summary = summarizeDocForRead(canvasPath, doc)
         let edges = summary.edges as Array<{
@@ -751,7 +755,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         }
         const text =
           edges.length === 0
-            ? '无匹配连线'
+            ? 'No matching edges'
             : edges
                 .map(
                   (e) =>
@@ -769,7 +773,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         const from = getStringFlag(parsed.flags, 'from')
         const to = getStringFlag(parsed.flags, 'to')
         if (!from || !to) {
-          throw new Error('请指定连线起点和终点：workhome edge add --from <cid> --to <cid>')
+          throw new Error('Missing edge endpoints: workhome edge add --from <cid> --to <cid>')
         }
         const res = appendEdgeToDoc(doc, {
           from,
@@ -791,15 +795,15 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
           edge: res.edge
         }
         const text = res.skipped
-          ? `已存在相同连线（${normalizeCardCid(from) ?? from} -> ${normalizeCardCid(to) ?? to}），已跳过重复添加`
-          : `已追加连线 ${res.edge!.fromCid} -> ${res.edge!.toCid}${res.edge!.label ? ` : ${res.edge!.label}` : ''} (${res.edge!.color}/${res.edge!.pattern})`
+          ? `Identical edge already exists (${normalizeCardCid(from) ?? from} -> ${normalizeCardCid(to) ?? to}); skipped duplicate`
+          : `Added edge ${res.edge!.fromCid} -> ${res.edge!.toCid}${res.edge!.label ? ` : ${res.edge!.label}` : ''} (${res.edge!.color}/${res.edge!.pattern})`
         return { exitCode: 0, stdout: formatOut(payload, asJson, text), stderr: '' }
       }
 
-      throw new Error(`未知 edge 子命令 "${action ?? ''}"；运行 \`workhome --help\` 查看全部命令`)
+      throw new Error(`Unknown edge subcommand "${action ?? ''}"; run \`workhome --help\` for all commands`)
     }
 
-    throw new Error(`未知命令 "${resource}"；运行 \`workhome --help\` 查看全部命令`)
+    throw new Error(`Unknown command "${resource}"; run \`workhome --help\` for all commands`)
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     return {

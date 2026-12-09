@@ -4,6 +4,7 @@ import {
   type WorkbenchSettings
 } from '@shared/types'
 import type { UiSettingsSlice, WorkbenchSliceCreator } from '../types'
+import { tIn } from '../i18n'
 
 function loadSettings(): WorkbenchSettings {
   try {
@@ -102,7 +103,7 @@ export const createUiSettingsSlice: WorkbenchSliceCreator<UiSettingsSlice> = (se
     const fresh = { ...DEFAULT_WORKBENCH_SETTINGS }
     persistSettings(fresh)
     set({ settings: fresh })
-    get().showToast('已恢复默认设置')
+    get().showToast(tIn(get().settings.locale, 'uiSettings.toast.reset'))
   },
 
   setSidebarOpen: (open) => {
@@ -183,7 +184,7 @@ export const createUiSettingsSlice: WorkbenchSliceCreator<UiSettingsSlice> = (se
       const result = await window.workbench.checkForUpdates()
       set({ updateCheck: result, updateChecking: false })
       if (result.status === 'available' && result.release) {
-        get().showToast(`发现新版本 v${result.release.version}`)
+        get().showToast(tIn(get().settings.locale, 'uiSettings.toast.updateAvailable', { version: result.release.version }))
       }
     } catch (err) {
       const meta = get().appMeta
@@ -194,7 +195,7 @@ export const createUiSettingsSlice: WorkbenchSliceCreator<UiSettingsSlice> = (se
           currentVersion: meta?.version ?? '0.0.0',
           repoSlug: meta?.repoSlug ?? '',
           checkedAt: Date.now(),
-          message: err instanceof Error ? err.message : '检查更新失败'
+          message: err instanceof Error ? err.message : tIn(get().settings.locale, 'uiSettings.toast.checkFailed')
         }
       })
     }
@@ -216,12 +217,14 @@ export const createUiSettingsSlice: WorkbenchSliceCreator<UiSettingsSlice> = (se
       const done = await window.workbench.downloadUpdate(release)
       set({ updateDownload: done })
       if (done.status === 'downloaded') {
-        get().showToast(`v${release.version} 更新包已下载就绪`)
+        get().showToast(
+          tIn(get().settings.locale, 'uiSettings.toast.downloadReady', { version: release.version })
+        )
       } else if (done.message) {
         get().showToast(done.message)
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : '下载更新失败'
+      const message = err instanceof Error ? err.message : tIn(get().settings.locale, 'uiSettings.toast.downloadFailed')
       set({
         updateDownload: {
           status: 'error',
@@ -243,7 +246,7 @@ export const createUiSettingsSlice: WorkbenchSliceCreator<UiSettingsSlice> = (se
       const res = await window.workbench.applyDownloadedUpdate(filePath)
       get().showToast(res.message)
     } catch (err) {
-      get().showToast(err instanceof Error ? err.message : '执行更新失败')
+      get().showToast(err instanceof Error ? err.message : tIn(get().settings.locale, 'uiSettings.toast.applyFailed'))
     }
   },
 

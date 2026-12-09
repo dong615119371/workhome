@@ -1,11 +1,32 @@
 import type { DockSlice, RightTab, WorkbenchSliceCreator } from '../types'
+import { useTerminalDraftStore } from '../terminalDraftStore'
+import { tIn } from '../i18n'
+
+/**
+ * Single cross-store cleanup point: whenever the dock tab set changes, drop
+ * composer drafts/history whose terminal tab no longer exists.
+ */
+function reconcileTerminalDrafts(tabs: RightTab[]): void {
+  useTerminalDraftStore.getState().reconcileTabs(
+    tabs.filter((tab) => tab.type === 'terminal').map((tab) => tab.id)
+  )
+}
 
 export function makeTabId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`
 }
 
 export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => ({
-  rightTabs: [{ id: 'term-default', type: 'terminal', title: '终端' }],
+  // Title is resolved from `titleKey` at render time; avoid calling the store
+  // translator here because this slice is created during store initialization.
+  rightTabs: [
+    {
+      id: 'term-default',
+      type: 'terminal',
+      title: '',
+      titleKey: 'tab.terminal'
+    }
+  ],
   activeRightTabId: 'term-default',
   lastActiveTerminalTabId: 'term-default',
 
@@ -29,7 +50,12 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
         return { rightDockOpen: true }
       }
       const id = makeTabId('newtab')
-      const tab: RightTab = { id, type: 'newtab', title: '新标签页' }
+      const tab: RightTab = {
+        id,
+        type: 'newtab',
+        title: tIn(get().settings.locale, 'dock.newTabTitle'),
+        titleKey: 'dock.newTabTitle'
+      }
       return {
         rightDockOpen: true,
         rightTabs: [...s.rightTabs, tab],
@@ -52,24 +78,39 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
     let nextTab: RightTab
     if (kind === 'terminal') {
       const termCount = s.rightTabs.filter((t) => t.type === 'terminal').length
+      nextTab =
+        termCount === 0
+          ? {
+              id,
+              type: 'terminal',
+              title: tIn(get().settings.locale, 'tab.terminal'),
+              titleKey: 'tab.terminal'
+            }
+          : {
+              id,
+              type: 'terminal',
+              title: tIn(get().settings.locale, 'terminal.indexedName', { count: termCount + 1 }),
+              titleKey: 'terminal.indexedName',
+              titleParams: { count: termCount + 1 }
+            }
+    } else if (kind === 'files') {
+      nextTab = { id, type: 'files', title: tIn(get().settings.locale, 'tab.files'), titleKey: 'tab.files' }
+    } else if (kind === 'compile') {
       nextTab = {
         id,
-        type: 'terminal',
-        title: termCount === 0 ? '终端' : `终端 ${termCount + 1}`
+        type: 'compile',
+        title: tIn(get().settings.locale, 'tab.compile'),
+        titleKey: 'tab.compile'
       }
-    } else if (kind === 'files') {
-      nextTab = { id, type: 'files', title: '文件' }
-    } else if (kind === 'compile') {
-      nextTab = { id, type: 'compile', title: '编译预览' }
     } else if (kind === 'review') {
-      nextTab = { id, type: 'review', title: '审查' }
+      nextTab = { id, type: 'review', title: tIn(get().settings.locale, 'tab.review'), titleKey: 'tab.review' }
     } else {
       const cleanUrl = url?.trim() || 'https://www.google.com'
-      let hostTitle = '浏览器'
+      let hostTitle = tIn(get().settings.locale, 'tab.browser')
       try {
-        hostTitle = new URL(cleanUrl).hostname || '浏览器'
+        hostTitle = new URL(cleanUrl).hostname || tIn(get().settings.locale, 'tab.browser')
       } catch {
-        hostTitle = '浏览器'
+        hostTitle = tIn(get().settings.locale, 'tab.browser')
       }
       nextTab = { id, type: 'browser', title: hostTitle, url: cleanUrl }
     }
@@ -138,7 +179,9 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
       const id = get().openRightFeatureTab('browser', replaceTabId, url)
       get().updateRightTab(id, { title })
     } catch (err) {
-      get().showToast(err instanceof Error ? err.message : '无法在浏览器中打开该本地路径')
+      get().showToast(
+        err instanceof Error ? err.message : tIn(get().settings.locale, 'dock.toast.openLocalFailed')
+      )
     }
   },
 
@@ -147,7 +190,7 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
       rightTabs: s.rightTabs.map((t) => (t.id === tabId ? ({ ...t, ...patch } as RightTab) : t))
     })),
 
-  closeRightTab: (tabId) =>
+  closeRightTab: (tabId) => {
     set((s) => {
       const idx = s.rightTabs.findIndex((t) => t.id === tabId)
       if (idx === -1) return {}
@@ -156,7 +199,8 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
         const fallback: RightTab = {
           id: makeTabId('newtab'),
           type: 'newtab',
-          title: '新标签页'
+          title: tIn(get().settings.locale, 'dock.newTabTitle'),
+          titleKey: 'dock.newTabTitle'
         }
         return {
           rightTabs: [fallback],
@@ -177,9 +221,11 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
         activeRightTabId: nextActive,
         lastActiveTerminalTabId: nextLastTerm
       }
-    }),
+    })
+    reconcileTerminalDrafts(get().rightTabs)
+  },
 
-  closeOtherRightTabs: (keepTabId) =>
+  closeOtherRightTabs: (keepTabId) => {
     set((s) => {
       const keep = s.rightTabs.find((t) => t.id === keepTabId)
       if (!keep) return {}
@@ -188,23 +234,28 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
         activeRightTabId: keep.id,
         lastActiveTerminalTabId: keep.type === 'terminal' ? keep.id : null
       }
-    }),
+    })
+    reconcileTerminalDrafts(get().rightTabs)
+  },
 
-  closeAllRightTabs: () =>
+  closeAllRightTabs: () => {
     set(() => {
       const fallback: RightTab = {
         id: makeTabId('newtab'),
         type: 'newtab',
-        title: '新标签页'
+        title: tIn(get().settings.locale, 'dock.newTabTitle'),
+        titleKey: 'dock.newTabTitle'
       }
       return {
         rightTabs: [fallback],
         activeRightTabId: fallback.id,
         lastActiveTerminalTabId: null
       }
-    }),
+    })
+    reconcileTerminalDrafts(get().rightTabs)
+  },
 
-  closeFileTabsUnderPath: (targetPath) =>
+  closeFileTabsUnderPath: (targetPath) => {
     set((s) => {
       const normTarget = targetPath.replace(/\//g, '\\').toLowerCase()
       const remaining = s.rightTabs.filter((t) => {
@@ -217,7 +268,8 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
         const fallback: RightTab = {
           id: makeTabId('newtab'),
           type: 'newtab',
-          title: '新标签页'
+          title: tIn(get().settings.locale, 'dock.newTabTitle'),
+          titleKey: 'dock.newTabTitle'
         }
         return {
           rightTabs: [fallback],
@@ -230,4 +282,6 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
         activeRightTabId: activeOk ? s.activeRightTabId : remaining[0].id
       }
     })
+    reconcileTerminalDrafts(get().rightTabs)
+  }
 })

@@ -14,21 +14,32 @@ import {
 } from 'lucide-react'
 import { formatBytes } from '@shared/updater'
 import {
-  DEFAULT_INJECTION_TEMPLATES,
   TERMINAL_FONT_PRESETS,
   type CompileMode,
   type CopyPathMode,
   type EdgePortMode,
   type EdgeStyle,
+  type FeedScopeMode,
   type GridSnapMode,
-  type ThemeMode
+  type TerminalComposerSendKey,
+  type ThemeMode,
+  type UiLocale
 } from '@shared/types'
+import { getLocalizedInjectionTemplates } from '@shared/i18n'
 import { useWorkbenchStore } from '@/store/workbenchStore'
+import { useT, type MessageKey } from '@/lib/i18n'
 import type { SettingsTabId } from '@/store/types'
 import { Button } from './ui/primitives'
 import { cn } from '@/lib/utils'
 
+const FONT_PRESET_LABEL_KEYS: Record<string, MessageKey> = {
+  maple: 'settings.terminal.fontPreset.maple',
+  jetbrains: 'settings.terminal.fontPreset.jetbrains',
+  consolas: 'settings.terminal.fontPreset.consolas'
+}
+
 export function SettingsDialog(): React.JSX.Element {
+  const { t, locale } = useT()
   const open = useWorkbenchStore((s) => s.settingsOpen)
   const setOpen = useWorkbenchStore((s) => s.setSettingsOpen)
   const tab = useWorkbenchStore((s) => s.settingsTab)
@@ -47,22 +58,28 @@ export function SettingsDialog(): React.JSX.Element {
   const applyDownloadedUpdate = useWorkbenchStore((s) => s.applyDownloadedUpdate)
 
   const tabs: { id: SettingsTabId; label: string; icon: React.ReactNode }[] = [
-    { id: 'canvas', label: '外观与画布', icon: <LayoutGrid className="h-3.5 w-3.5" /> },
-    { id: 'files', label: '文件与预览', icon: <FolderOpen className="h-3.5 w-3.5" /> },
-    { id: 'terminal', label: '终端渲染', icon: <Terminal className="h-3.5 w-3.5" /> },
-    { id: 'compile', label: '编译与投喂', icon: <FileCode2 className="h-3.5 w-3.5" /> },
-    { id: 'about', label: '关于与更新', icon: <Info className="h-3.5 w-3.5" /> }
+    { id: 'canvas', label: t('settings.tab.canvas'), icon: <LayoutGrid className="h-3.5 w-3.5" /> },
+    { id: 'files', label: t('settings.tab.files'), icon: <FolderOpen className="h-3.5 w-3.5" /> },
+    { id: 'terminal', label: t('settings.tab.terminal'), icon: <Terminal className="h-3.5 w-3.5" /> },
+    { id: 'compile', label: t('settings.tab.compile'), icon: <FileCode2 className="h-3.5 w-3.5" /> },
+    { id: 'about', label: t('settings.tab.about'), icon: <Info className="h-3.5 w-3.5" /> }
   ]
+
+  const localizedTemplates = getLocalizedInjectionTemplates(locale)
+  const maxBodyValue =
+    settings.maxBodyChars === 0
+      ? t('settings.compile.maxBody.noLimit')
+      : t('settings.compile.maxBody.value', { count: settings.maxBodyChars })
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Portal>
         <Dialog.Overlay className="wb-overlay-in fixed inset-0 z-50 bg-black/30 backdrop-blur-[1px]" />
-        <Dialog.Content className="wb-dialog-in fixed top-1/2 left-1/2 z-50 flex h-[500px] max-h-[86vh] w-[660px] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-2xl focus:outline-none">
+        <Dialog.Content className="wb-dialog-in fixed top-1/2 left-1/2 z-50 flex h-[540px] max-h-[88vh] w-[780px] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-2xl focus:outline-none">
           {/* Left category rail */}
-          <nav className="flex w-[168px] shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5">
+          <nav className="flex w-[196px] shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5">
             <Dialog.Title className="px-2 py-1.5 text-xs font-semibold text-[var(--text-primary)]">
-              Workhome 设置
+              {t('settings.title')}
               {appMeta && (
                 <span className="ml-1.5 font-mono text-[10px] font-normal text-[var(--text-muted)]">
                   v{appMeta.version}
@@ -70,7 +87,7 @@ export function SettingsDialog(): React.JSX.Element {
               )}
             </Dialog.Title>
             <Dialog.Description className="sr-only">
-              调整画布交互、终端字体渲染与 Markdown 编译投喂规则
+              {t('settings.description')}
             </Dialog.Description>
 
             <div className="mt-2 space-y-0.5">
@@ -100,7 +117,7 @@ export function SettingsDialog(): React.JSX.Element {
                 className="w-full justify-start text-[var(--text-muted)]"
               >
                 <RotateCcw className="h-3 w-3" />
-                <span>恢复默认</span>
+                <span>{t('settings.resetDefaults')}</span>
               </Button>
             </div>
           </nav>
@@ -109,10 +126,10 @@ export function SettingsDialog(): React.JSX.Element {
           <div className="flex flex-1 flex-col overflow-hidden">
             <div className="flex h-11 items-center justify-between border-b border-[var(--border-subtle)] px-5">
               <span className="text-xs font-semibold">
-                {tabs.find((t) => t.id === tab)?.label}
+                {tabs.find((item) => item.id === tab)?.label}
               </span>
               <Dialog.Close asChild>
-                <Button variant="ghost" size="icon" aria-label="关闭设置">
+                <Button variant="ghost" size="icon" aria-label={t('settings.close')}>
                   <X className="h-4 w-4" />
                 </Button>
               </Dialog.Close>
@@ -121,51 +138,66 @@ export function SettingsDialog(): React.JSX.Element {
             <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4 text-xs">
               {tab === 'canvas' && (
                 <>
-                  <SettingRow label="主题风格" desc="画布与右侧终端同步色相">
+                  <SettingRow label={t('settings.language.label')} desc={t('settings.language.desc')}>
+                    <Segmented<UiLocale>
+                      value={settings.locale}
+                      onChange={(v) => updateSettings({ locale: v })}
+                      options={[
+                        { value: 'auto', label: t('settings.language.auto') },
+                        { value: 'zh-CN', label: t('settings.language.zhCN') },
+                        { value: 'en', label: t('settings.language.en') }
+                      ]}
+                    />
+                  </SettingRow>
+
+                  <SettingRow label={t('settings.theme.label')} desc={t('settings.theme.desc')}>
                     <Segmented<ThemeMode>
                       value={theme}
                       onChange={setTheme}
                       options={[
-                        { value: 'paper', label: '纸与墨（浅）' },
-                        { value: 'graphite', label: '石墨一体（深）' }
+                        { value: 'paper', label: t('settings.theme.paper') },
+                        { value: 'graphite', label: t('settings.theme.graphite') }
                       ]}
                     />
                   </SettingRow>
 
-                  <SettingRow label="左右浮层布局" desc="互换画布菜单与终端工作坞的停靠侧，不牵动底层画布">
+                  <SettingRow label={t('settings.dockSide.label')} desc={t('settings.dockSide.desc')}>
                     <Segmented<'right' | 'left'>
                       value={settings.dockSide}
                       onChange={(v) => updateSettings({ dockSide: v })}
                       options={[
-                        { value: 'right', label: '工作坞在右' },
-                        { value: 'left', label: '工作坞在左' }
+                        { value: 'right', label: t('settings.dockSide.right') },
+                        { value: 'left', label: t('settings.dockSide.left') }
                       ]}
                     />
                   </SettingRow>
 
-                  <SettingRow label="鼠标滚轮行为" desc="缩放模式下直接滚轮缩放，左键拖空白平移">
+                  <SettingRow
+                    label={t('settings.scrollMode.label')}
+                    desc={t('settings.scrollMode.desc')}
+                  >
                     <Segmented<'zoom' | 'pan'>
                       value={settings.scrollMode}
                       onChange={(v) => updateSettings({ scrollMode: v })}
                       options={[
-                        { value: 'zoom', label: '直接缩放' },
-                        { value: 'pan', label: '滚轮平移' }
+                        { value: 'zoom', label: t('settings.scrollMode.zoom') },
+                        { value: 'pan', label: t('settings.scrollMode.pan') }
                       ]}
                     />
                   </SettingRow>
 
-                  <SettingRow label="左键拖空白行为" desc="无论选哪种，按住 Shift 拖动均可拉框多选卡片">
+                  <SettingRow label={t('settings.dragMode.label')} desc={t('settings.dragMode.desc')}>
                     <Segmented<'pan' | 'select'>
                       value={settings.canvasDragMode}
                       onChange={(v) => updateSettings({ canvasDragMode: v })}
                       options={[
-                        { value: 'pan', label: '平移画布' },
-                        { value: 'select', label: '框选卡片' }
+                        { value: 'pan', label: t('settings.dragMode.pan') },
+                        { value: 'select', label: t('settings.dragMode.select') }
                       ]}
                     />
                   </SettingRow>
 
-                  <SettingRow label="画布点阵背景" desc="极低对比定位点阵，关掉则为纯净底面">
+                  <SettingRow label={t('settings.dotGrid.label')} desc={t('settings.dotGrid.desc')}>
                     <Toggle
                       checked={settings.showDotGrid}
                       onChange={(v) => updateSettings({ showDotGrid: v })}
@@ -173,8 +205,8 @@ export function SettingsDialog(): React.JSX.Element {
                   </SettingRow>
 
                   <SettingRow
-                    label="智能对齐参考线"
-                    desc="拖动靠近卡片边/中线自动轻吸附，带磁滞防松手抖偏（按住 Alt 临时关闭）"
+                    label={t('settings.smartGuides.label')}
+                    desc={t('settings.smartGuides.desc')}
                   >
                     <Toggle
                       checked={settings.smartGuides}
@@ -182,22 +214,19 @@ export function SettingsDialog(): React.JSX.Element {
                     />
                   </SettingRow>
 
-                  <SettingRow
-                    label="点阵网格对齐"
-                    desc="「松手落格」拖动全程丝滑、松手瞬间轻落格；按住 Alt 可临时微调"
-                  >
+                  <SettingRow label={t('settings.gridSnap.label')} desc={t('settings.gridSnap.desc')}>
                     <Segmented<GridSnapMode>
                       value={settings.gridSnapMode}
                       onChange={(v) => updateSettings({ gridSnapMode: v, snapToGrid: v !== 'off' })}
                       options={[
-                        { value: 'off', label: '关闭' },
-                        { value: 'drop', label: '松手落格' },
-                        { value: 'live', label: '实时吸附' }
+                        { value: 'off', label: t('settings.gridSnap.off') },
+                        { value: 'drop', label: t('settings.gridSnap.drop') },
+                        { value: 'live', label: t('settings.gridSnap.live') }
                       ]}
                     />
                   </SettingRow>
 
-                  <SettingRow label="网格步长" desc="同步控制画布点阵间距与网格吸附粒度">
+                  <SettingRow label={t('settings.gridSize.label')} desc={t('settings.gridSize.desc')}>
                     <Segmented<number>
                       value={settings.gridSize}
                       onChange={(v) => updateSettings({ gridSize: v })}
@@ -209,7 +238,10 @@ export function SettingsDialog(): React.JSX.Element {
                     />
                   </SettingRow>
 
-                  <SettingRow label="缩小自动折叠卡片" desc="缩放低于 58% 时自动收起正文，仅留标题便于俯瞰">
+                  <SettingRow
+                    label={t('settings.autoCollapse.label')}
+                    desc={t('settings.autoCollapse.desc')}
+                  >
                     <Toggle
                       checked={settings.autoCollapseOnZoom}
                       onChange={(v) => updateSettings({ autoCollapseOnZoom: v })}
@@ -217,29 +249,29 @@ export function SettingsDialog(): React.JSX.Element {
                   </SettingRow>
 
                   <SettingRow
-                    label="连线风格"
-                    desc="流畅曲线适合发散脑图，圆角折线适合并行流程与架构图"
+                    label={t('settings.edgeStyle.label')}
+                    desc={t('settings.edgeStyle.desc')}
                   >
                     <Segmented<EdgeStyle>
                       value={settings.edgeStyle}
                       onChange={(v) => updateSettings({ edgeStyle: v })}
                       options={[
-                        { value: 'bezier', label: '流畅曲线' },
-                        { value: 'smoothstep', label: '圆角折线' }
+                        { value: 'bezier', label: t('settings.edgeStyle.bezier') },
+                        { value: 'smoothstep', label: t('settings.edgeStyle.smoothstep') }
                       ]}
                     />
                   </SettingRow>
 
                   <SettingRow
-                    label="连线端口模式"
-                    desc="尊重你拖放时的上下左右端口，或自动吸附最近一侧"
+                    label={t('settings.edgePort.label')}
+                    desc={t('settings.edgePort.desc')}
                   >
                     <Segmented<EdgePortMode>
                       value={settings.edgePortMode}
                       onChange={(v) => updateSettings({ edgePortMode: v })}
                       options={[
-                        { value: 'locked', label: '尊重拖放侧' },
-                        { value: 'auto', label: '自动吸附' }
+                        { value: 'locked', label: t('settings.edgePort.locked') },
+                        { value: 'auto', label: t('settings.edgePort.auto') }
                       ]}
                     />
                   </SettingRow>
@@ -249,8 +281,8 @@ export function SettingsDialog(): React.JSX.Element {
               {tab === 'files' && (
                 <>
                   <SettingRow
-                    label="本地网页与前端页默认用内置浏览器打开"
-                    desc="开启后，打开 .html / .htm 直接调用内置静态服务在浏览器预览，菜单不再重复显示「在浏览器中打开」"
+                    label={t('settings.files.openWeb.label')}
+                    desc={t('settings.files.openWeb.desc')}
                   >
                     <Toggle
                       checked={settings.openWebFilesInBrowser}
@@ -259,22 +291,22 @@ export function SettingsDialog(): React.JSX.Element {
                   </SettingRow>
 
                   <SettingRow
-                    label="复制路径格式"
-                    desc="文件与文件夹右键「复制路径」时写入剪贴板的格式"
+                    label={t('settings.files.copyPath.label')}
+                    desc={t('settings.files.copyPath.desc')}
                   >
                     <Segmented<CopyPathMode>
                       value={settings.copyPathMode}
                       onChange={(v) => updateSettings({ copyPathMode: v })}
                       options={[
-                        { value: 'relative', label: '相对路径' },
-                        { value: 'absolute', label: '绝对路径' }
+                        { value: 'relative', label: t('settings.files.copyPath.relative') },
+                        { value: 'absolute', label: t('settings.files.copyPath.absolute') }
                       ]}
                     />
                   </SettingRow>
 
                   <SettingRow
-                    label="显示隐藏文件（. 开头）"
-                    desc="关闭可隐藏 .workbench / .env 等点文件，保持文件树清爽"
+                    label={t('settings.files.showHidden.label')}
+                    desc={t('settings.files.showHidden.desc')}
                   >
                     <Toggle
                       checked={settings.showHiddenFiles}
@@ -287,15 +319,20 @@ export function SettingsDialog(): React.JSX.Element {
               {tab === 'terminal' && (
                 <>
                   <div className="space-y-1.5">
-                    <div className="font-medium text-[var(--text-primary)]">终端字体预设</div>
+                    <div className="font-medium text-[var(--text-primary)]">
+                      {t('settings.terminal.fontPreset')}
+                    </div>
                     <div className="space-y-1">
-                      {TERMINAL_FONT_PRESETS.map((p) => {
-                        const active = settings.terminalFontFamily === p.value
+                      {TERMINAL_FONT_PRESETS.map((preset) => {
+                        const active = settings.terminalFontFamily === preset.value
+                        const labelKey =
+                          FONT_PRESET_LABEL_KEYS[preset.id] ??
+                          'settings.terminal.fontPreset.maple'
                         return (
                           <button
-                            key={p.label}
+                            key={preset.value}
                             type="button"
-                            onClick={() => updateSettings({ terminalFontFamily: p.value })}
+                            onClick={() => updateSettings({ terminalFontFamily: preset.value })}
                             className={cn(
                               'flex w-full cursor-pointer items-center justify-between whitespace-nowrap rounded border px-3 py-2 text-left text-xs transition-colors',
                               active
@@ -303,7 +340,7 @@ export function SettingsDialog(): React.JSX.Element {
                                 : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                             )}
                           >
-                            <span>{p.label}</span>
+                            <span>{t(labelKey)}</span>
                           </button>
                         )
                       })}
@@ -312,12 +349,15 @@ export function SettingsDialog(): React.JSX.Element {
                       type="text"
                       value={settings.terminalFontFamily}
                       onChange={(e) => updateSettings({ terminalFontFamily: e.target.value })}
-                      placeholder="或输入任意已安装字体栈..."
+                      placeholder={t('settings.terminal.fontPlaceholder')}
                       className="mt-1.5 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--border-focus)] focus:outline-none select-text"
                     />
                   </div>
 
-                  <SettingRow label={`字号：${settings.terminalFontSize}px`} desc="也可在终端里 Ctrl+滚轮 随时调节">
+                  <SettingRow
+                    label={t('settings.terminal.fontSize.label', { size: settings.terminalFontSize })}
+                    desc={t('settings.terminal.fontSize.desc')}
+                  >
                     <input
                       type="range"
                       min={11}
@@ -331,7 +371,12 @@ export function SettingsDialog(): React.JSX.Element {
                     />
                   </SettingRow>
 
-                  <SettingRow label={`行高：${settings.terminalLineHeight.toFixed(2)}`} desc="越紧凑 TUI 框线越贴合">
+                  <SettingRow
+                    label={t('settings.terminal.lineHeight.label', {
+                      height: settings.terminalLineHeight.toFixed(2)
+                    })}
+                    desc={t('settings.terminal.lineHeight.desc')}
+                  >
                     <input
                       type="range"
                       min={1.0}
@@ -345,7 +390,10 @@ export function SettingsDialog(): React.JSX.Element {
                     />
                   </SettingRow>
 
-                  <SettingRow label="WebGL2 GPU 硬件渲染" desc="开启矢量框线重绘，显著提升 TUI 细腻度与帧率">
+                  <SettingRow
+                    label={t('settings.terminal.webgl.label')}
+                    desc={t('settings.terminal.webgl.desc')}
+                  >
                     <Toggle
                       checked={settings.terminalUseWebgl}
                       onChange={(v) => updateSettings({ terminalUseWebgl: v })}
@@ -353,17 +401,61 @@ export function SettingsDialog(): React.JSX.Element {
                   </SettingRow>
 
                   <div className="space-y-1">
-                    <div className="font-medium text-[var(--text-primary)]">自定义默认 Shell</div>
+                    <div className="font-medium text-[var(--text-primary)]">
+                      {t('settings.terminal.shell.label')}
+                    </div>
                     <p className="text-[11px] text-[var(--text-muted)]">
-                      留空默认启动 PowerShell；可填 pwsh.exe / cmd.exe 或绝对路径
+                      {t('settings.terminal.shell.desc')}
                     </p>
                     <input
                       type="text"
                       value={settings.terminalShell}
                       onChange={(e) => updateSettings({ terminalShell: e.target.value })}
-                      placeholder="留空自动使用系统 PowerShell"
+                      placeholder={t('settings.terminal.shell.placeholder')}
                       className="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--border-focus)] focus:outline-none select-text"
                     />
+                  </div>
+
+                  <div className="space-y-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3.5">
+                    <div className="font-medium text-[var(--text-primary)]">
+                      {t('settings.terminal.composerSection')}
+                    </div>
+                    <p className="text-[11px] leading-5 text-[var(--text-muted)]">
+                      {t('settings.terminal.composerEnabled.desc')}
+                    </p>
+                    <SettingRow label={t('settings.terminal.composerEnabled.enable')}>
+                      <Toggle
+                        checked={settings.terminalComposerEnabled}
+                        onChange={(v) => updateSettings({ terminalComposerEnabled: v })}
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      label={t('settings.terminal.composerSendKey.label')}
+                      desc={t('settings.terminal.composerSendKey.desc')}
+                    >
+                      <Segmented<TerminalComposerSendKey>
+                        value={settings.terminalComposerSendKey}
+                        onChange={(v) => updateSettings({ terminalComposerSendKey: v })}
+                        options={[
+                          {
+                            value: 'ctrl-enter',
+                            label: t('settings.terminal.composerSendKey.ctrlEnter')
+                          },
+                          { value: 'enter', label: t('settings.terminal.composerSendKey.enter') }
+                        ]}
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      label={t('settings.terminal.composerClear.label')}
+                      desc={t('settings.terminal.composerClear.desc')}
+                    >
+                      <Toggle
+                        checked={settings.terminalComposerClearOnStage}
+                        onChange={(v) => updateSettings({ terminalComposerClearOnStage: v })}
+                      />
+                    </SettingRow>
                   </div>
                 </>
               )}
@@ -371,22 +463,22 @@ export function SettingsDialog(): React.JSX.Element {
               {tab === 'compile' && (
                 <>
                   <SettingRow
-                    label="Markdown 编译精简度"
-                    desc="极简模式只保留树状卡片正文与你写明的关系列表；详细模式附带统计头与目标标题"
+                    label={t('settings.compile.mode.label')}
+                    desc={t('settings.compile.mode.desc')}
                   >
                     <Segmented<CompileMode>
                       value={settings.compileMode}
                       onChange={(v) => updateSettings({ compileMode: v })}
                       options={[
-                        { value: 'concise', label: '极简（推荐）' },
-                        { value: 'verbose', label: '详细' }
+                        { value: 'concise', label: t('settings.compile.mode.concise') },
+                        { value: 'verbose', label: t('settings.compile.mode.verbose') }
                       ]}
                     />
                   </SettingRow>
 
                   <SettingRow
-                    label={`单卡正文上限：${settings.maxBodyChars === 0 ? '不截断' : `${settings.maxBodyChars} 字`}`}
-                    desc="避免单张长卡片撑爆 Agent 上下文"
+                    label={t('settings.compile.maxBody.label', { value: maxBodyValue })}
+                    desc={t('settings.compile.maxBody.desc')}
                   >
                     <Segmented<number>
                       value={settings.maxBodyChars}
@@ -394,17 +486,39 @@ export function SettingsDialog(): React.JSX.Element {
                       options={[
                         { value: 800, label: '800' },
                         { value: 1200, label: '1200' },
-                        { value: 0, label: '不限' }
+                        { value: 0, label: t('settings.compile.maxBody.unlimited') }
+                      ]}
+                    />
+                  </SettingRow>
+
+                  <SettingRow
+                    label={t('settings.compile.feedScope.label')}
+                    desc={t('settings.compile.feedScope.desc')}
+                  >
+                    <Segmented<FeedScopeMode>
+                      value={settings.feedScopeMode}
+                      onChange={(v) => updateSettings({ feedScopeMode: v })}
+                      options={[
+                        { value: 'full', label: t('settings.compile.feedScope.full') },
+                        { value: 'diff', label: t('settings.compile.feedScope.diff') },
+                        { value: 'selected', label: t('settings.compile.feedScope.selected') }
                       ]}
                     />
                   </SettingRow>
 
                   <div className="space-y-1.5">
-                    <div className="font-medium text-[var(--text-primary)]">投喂指令模板</div>
+                    <div className="font-medium text-[var(--text-primary)]">
+                      {t('settings.compile.templates')}
+                    </div>
                     <div className="grid grid-cols-2 gap-1.5">
                       {[
-                        ...DEFAULT_INJECTION_TEMPLATES,
-                        { id: 'custom', name: '自定义模板', template: '', description: '' }
+                        ...localizedTemplates,
+                        {
+                          id: 'custom',
+                          name: t('settings.compile.template.custom'),
+                          template: '',
+                          description: ''
+                        }
                       ].map((tpl) => {
                         const active = settings.injectionTemplateId === tpl.id
                         return (
@@ -432,13 +546,16 @@ export function SettingsDialog(): React.JSX.Element {
                         onChange={(e) =>
                           updateSettings({ customInjectionTemplate: e.target.value })
                         }
-                        placeholder="使用 {rel} 代表编译产物相对路径"
+                        placeholder={t('settings.compile.template.customPlaceholder')}
                         className="mt-1.5 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--border-focus)] focus:outline-none select-text"
                       />
                     )}
                   </div>
 
-                  <SettingRow label="投喂后自动回车提交" desc="关闭则只把引用指令填入终端输入框，等你确认再回车">
+                  <SettingRow
+                    label={t('settings.compile.autoSubmit.label')}
+                    desc={t('settings.compile.autoSubmit.desc')}
+                  >
                     <Toggle
                       checked={settings.autoSubmitOnFeed}
                       onChange={(v) => updateSettings({ autoSubmitOnFeed: v })}
@@ -450,10 +567,15 @@ export function SettingsDialog(): React.JSX.Element {
               {tab === 'about' && (
                 <>
                   <SettingRow
-                    label={`Workhome v${appMeta?.version ?? '0.3.0'}`}
-                    desc={`更新源：github.com/${appMeta?.repoSlug ?? 'dong615119371/workhome'} · ${
-                      appMeta?.isPackaged ? '便携运行模式' : '开发运行模式'
-                    }`}
+                    label={t('settings.about.version', {
+                      version: appMeta?.version ?? '0.4.0'
+                    })}
+                    desc={t('settings.about.source', {
+                      repo: appMeta?.repoSlug ?? 'dong615119371/workhome',
+                      mode: appMeta?.isPackaged
+                        ? t('settings.about.mode.portable')
+                        : t('settings.about.mode.dev')
+                    })}
                   >
                     <Button
                       variant="outline"
@@ -462,7 +584,11 @@ export function SettingsDialog(): React.JSX.Element {
                       onClick={() => void checkForUpdates()}
                     >
                       <RefreshCw className={cn('h-3 w-3', updateChecking && 'animate-spin')} />
-                      <span>{updateChecking ? '检查中...' : '检查更新'}</span>
+                      <span>
+                        {updateChecking
+                          ? t('settings.about.checking')
+                          : t('settings.about.check')}
+                      </span>
                     </Button>
                   </SettingRow>
 
@@ -471,12 +597,16 @@ export function SettingsDialog(): React.JSX.Element {
                       <div className="flex items-center justify-between gap-2">
                         <div className="font-medium text-[var(--text-primary)]">
                           {updateCheck.status === 'available' && updateCheck.release
-                            ? `发现新版本 v${updateCheck.release.version}`
+                            ? t('settings.about.available', {
+                                version: updateCheck.release.version
+                              })
                             : updateCheck.status === 'up-to-date'
-                              ? `✓ 已是最新版本 (v${updateCheck.currentVersion})`
+                              ? t('settings.about.upToDate', {
+                                  version: updateCheck.currentVersion
+                                })
                               : updateCheck.status === 'no-release'
-                                ? '暂未检测到正式 Release'
-                                : '检查更新失败'}
+                                ? t('settings.about.noRelease')
+                                : t('settings.about.checkFailed')}
                         </div>
                         {updateCheck.release?.publishedAt && (
                           <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
@@ -503,7 +633,7 @@ export function SettingsDialog(): React.JSX.Element {
                             }
                           >
                             <ExternalLink className="h-3 w-3" />
-                            <span>打开 GitHub Releases</span>
+                            <span>{t('settings.about.openReleases')}</span>
                           </Button>
                         </div>
                       )}
@@ -519,9 +649,16 @@ export function SettingsDialog(): React.JSX.Element {
                           {updateDownload?.status === 'downloading' && (
                             <div className="space-y-1.5">
                               <div className="flex items-center justify-between font-mono text-[10.5px] text-[var(--text-muted)]">
-                                <span>正在下载 {updateCheck.release.assetName ?? '更新包'}</span>
                                 <span>
-                                  {updateDownload.percent}% · {formatBytes(updateDownload.receivedBytes)}
+                                  {t('settings.about.downloading', {
+                                    name:
+                                      updateCheck.release.assetName ??
+                                      t('settings.about.updatePackage')
+                                  })}
+                                </span>
+                                <span>
+                                  {updateDownload.percent}% ·{' '}
+                                  {formatBytes(updateDownload.receivedBytes)}
                                   {updateDownload.totalBytes > 0
                                     ? ` / ${formatBytes(updateDownload.totalBytes)}`
                                     : ''}
@@ -553,8 +690,8 @@ export function SettingsDialog(): React.JSX.Element {
                                   <Download className="h-3 w-3" />
                                   <span>
                                     {appMeta?.isPackaged && appMeta.platform === 'win32'
-                                      ? '重启并自动替换更新'
-                                      : '在资源管理器打开更新包'}
+                                      ? t('settings.about.restartApply')
+                                      : t('settings.about.reveal')}
                                   </span>
                                 </Button>
                                 {appMeta?.isPackaged && (
@@ -567,7 +704,7 @@ export function SettingsDialog(): React.JSX.Element {
                                       )
                                     }
                                   >
-                                    <span>定位文件</span>
+                                    <span>{t('settings.about.locate')}</span>
                                   </Button>
                                 )}
                               </>
@@ -581,10 +718,11 @@ export function SettingsDialog(): React.JSX.Element {
                                 >
                                   <Download className="h-3 w-3" />
                                   <span>
-                                    下载更新
                                     {updateCheck.release.assetSize > 0
-                                      ? ` (${formatBytes(updateCheck.release.assetSize)})`
-                                      : ''}
+                                      ? t('settings.about.downloadWithSize', {
+                                          size: formatBytes(updateCheck.release.assetSize)
+                                        })
+                                      : t('settings.about.download')}
                                   </span>
                                 </Button>
                               )
@@ -600,7 +738,7 @@ export function SettingsDialog(): React.JSX.Element {
                               }
                             >
                               <ExternalLink className="h-3 w-3" />
-                              <span>前往 Release 页面</span>
+                              <span>{t('settings.about.releasePage')}</span>
                             </Button>
                           </div>
                         </>
@@ -609,7 +747,7 @@ export function SettingsDialog(): React.JSX.Element {
                   )}
 
                   <div className="border-t border-[var(--border-subtle)] pt-3 text-[11px] leading-5 text-[var(--text-muted)]">
-                    <p>绿色便携版支持应用内下载 .zip 后自动解压替换并重启，不修改你的画布工作区文件。</p>
+                    <p>{t('settings.about.note')}</p>
                   </div>
                 </>
               )}
@@ -660,7 +798,7 @@ function Segmented<T extends string | number>({
             type="button"
             onClick={() => onChange(opt.value)}
             className={cn(
-              'shrink-0 whitespace-nowrap cursor-pointer rounded px-2.5 py-1 text-[11px] transition-colors',
+              'shrink-0 cursor-pointer whitespace-nowrap rounded px-2.5 py-1 text-[11px] transition-colors',
               active
                 ? 'bg-[var(--bg-elevated)] font-medium text-[var(--text-primary)] shadow-xs'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'

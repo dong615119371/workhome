@@ -66,7 +66,7 @@ export function listWorkspaceCanvases(folderPath: string): WorkspaceInfo {
 export function readCanvasFile(filePath: string, workspaceFolder?: string): CanvasDoc {
   const safePath = workspaceFolder ? assertInsideWorkspace(workspaceFolder, filePath) : filePath
   if (!safePath.toLowerCase().endsWith('.canvas')) {
-    throw new Error('仅支持读取 .canvas 文件')
+    throw new Error('Only .canvas files can be read')
   }
   const raw = fs.readFileSync(safePath, 'utf8')
   const parsed = JSON.parse(raw) as Partial<CanvasDoc>
@@ -84,7 +84,7 @@ export function saveCanvasFile(
 ): void {
   const safePath = workspaceFolder ? assertInsideWorkspace(workspaceFolder, filePath) : filePath
   if (!safePath.toLowerCase().endsWith('.canvas')) {
-    throw new Error('仅支持保存 .canvas 文件')
+    throw new Error('Only .canvas files can be saved')
   }
   atomicWriteFileSync(safePath, JSON.stringify(doc, null, 2))
 }
@@ -124,7 +124,7 @@ export function renameCanvasFile(
 ): CanvasFileSummary {
   const safeOldPath = workspaceFolder ? assertInsideWorkspace(workspaceFolder, oldPath) : oldPath
   if (!safeOldPath.toLowerCase().endsWith('.canvas')) {
-    throw new Error('仅支持重命名 .canvas 文件')
+    throw new Error('Only .canvas files can be renamed')
   }
   const dir = path.dirname(safeOldPath)
   const base = sanitizeCanvasBaseName(newName)
@@ -135,7 +135,7 @@ export function renameCanvasFile(
 
   if (path.resolve(safeOldPath).toLowerCase() !== path.resolve(targetPath).toLowerCase()) {
     if (fs.existsSync(targetPath)) {
-      throw new Error(`同名画布「${targetName}」已存在`)
+      throw new Error(`A canvas named "${targetName}" already exists`)
     }
     fs.renameSync(safeOldPath, targetPath)
   }
@@ -157,7 +157,7 @@ export function duplicateCanvasFile(
 ): { summary: CanvasFileSummary; doc: CanvasDoc } {
   const safeSrc = assertInsideWorkspace(workspaceFolder, sourcePath)
   if (!safeSrc.toLowerCase().endsWith('.canvas')) {
-    throw new Error('仅支持复制 .canvas 文件')
+    throw new Error('Only .canvas files can be duplicated')
   }
   const dir = path.dirname(safeSrc)
   const baseName = path.basename(safeSrc, path.extname(safeSrc))

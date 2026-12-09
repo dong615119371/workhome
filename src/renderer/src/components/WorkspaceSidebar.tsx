@@ -20,12 +20,14 @@ import { useWorkbenchStore } from '@/store/workbenchStore'
 import { isImeEvent } from '@/lib/ime'
 import { Button, Tooltip } from './ui/primitives'
 import { cn } from '@/lib/utils'
+import { useT } from '@/lib/i18n'
 
 interface WorkspaceSidebarProps {
   side?: 'left' | 'right'
 }
 
 export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): React.JSX.Element {
+  const { t } = useT()
   const workspaceFolder = useWorkbenchStore((s) => s.workspaceFolder)
   const canvases = useWorkbenchStore((s) => s.canvases)
   const activeCanvasPath = useWorkbenchStore((s) => s.activeCanvasPath)
@@ -53,10 +55,10 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
   const [renameDraft, setRenameDraft] = React.useState('')
 
   const folderShortName = React.useMemo(() => {
-    if (!workspaceFolder) return '未选择工作区'
+    if (!workspaceFolder) return t('sidebar.noWorkspace')
     const parts = workspaceFolder.split(/[\\/]/).filter(Boolean)
     return parts[parts.length - 1] ?? workspaceFolder
-  }, [workspaceFolder])
+  }, [t, workspaceFolder])
 
   const submitCreate = async (): Promise<void> => {
     const trimmed = newName.trim()
@@ -77,7 +79,7 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
     const mode = useWorkbenchStore.getState().settings.copyPathMode
     const text = mode === 'absolute' ? fullPath : fileName
     void navigator.clipboard.writeText(text)
-    showToast(mode === 'absolute' ? '已复制绝对路径' : '已复制相对路径')
+    showToast(mode === 'absolute' ? t('sidebar.copiedAbs') : t('sidebar.copiedRel'))
   }
 
   return (
@@ -91,7 +93,7 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
     >
       {/* Workspace directory header */}
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-2">
-        <Tooltip content={workspaceFolder || '选择工作区目录'} side="bottom">
+        <Tooltip content={workspaceFolder || t('sidebar.chooseFolderTip')} side="bottom">
           <button
             type="button"
             onClick={() => void selectWorkspaceFolder()}
@@ -103,19 +105,19 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
         </Tooltip>
 
         <div className="flex shrink-0 items-center gap-0.5">
-          <Tooltip content="刷新画布列表">
+          <Tooltip content={t('sidebar.refreshList')}>
             <Button
               size="icon"
               variant="ghost"
               className="h-6.5 w-6.5"
               onClick={() => void refreshCanvases()}
-              aria-label="刷新画布列表"
+              aria-label={t('sidebar.refreshList')}
             >
               <RefreshCw className="h-3 w-3" />
             </Button>
           </Tooltip>
 
-          <Tooltip content="新建画布 (.canvas)">
+          <Tooltip content={t('sidebar.newCanvasTip')}>
             <Button
               size="icon"
               variant="ghost"
@@ -124,19 +126,19 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
                 setCreating(true)
                 setNewName('')
               }}
-              aria-label="新建画布"
+              aria-label={t('sidebar.newCanvas')}
             >
               <Plus className="h-3.5 w-3.5" />
             </Button>
           </Tooltip>
 
-          <Tooltip content="收起侧边栏 (Ctrl+B)">
+          <Tooltip content={t('sidebar.collapseTip')}>
             <Button
               size="icon"
               variant="ghost"
               className="h-6.5 w-6.5"
               onClick={() => setSidebarOpen(false)}
-              aria-label="收起侧边栏"
+              aria-label={t('sidebar.collapse')}
             >
               {side === 'left' ? (
                 <PanelLeftClose className="h-3.5 w-3.5" />
@@ -155,7 +157,7 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
             autoFocus
             type="text"
             value={newName}
-            placeholder="画布名称，回车创建..."
+            placeholder={t('sidebar.newCanvasPlaceholder')}
             onChange={(e) => setNewName(e.target.value)}
             onBlur={() => void submitCreate()}
             onKeyDown={(e) => {
@@ -176,7 +178,7 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
         <div className="mb-1.5 flex items-center justify-between px-2 text-[10.5px] font-medium tracking-wide text-[var(--text-muted)]">
           <span className="flex items-center gap-1.5">
             <img src="./icon.svg" alt="" className="h-3.5 w-3.5 shrink-0 rounded-[3px]" />
-            <span>Workhome · 画布 ({canvases.length})</span>
+            <span>{t('sidebar.canvasListTitle', { count: canvases.length })}</span>
           </span>
         </div>
 
@@ -228,7 +230,7 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
                             </span>
                             <button
                               type="button"
-                              title="重命名"
+                              title={t('sidebar.rename')}
                               onClick={(e) => {
                                 e.stopPropagation()
                                 setRenamingPath(c.fullPath)
@@ -241,7 +243,7 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
                             {canDelete && (
                               <button
                                 type="button"
-                                title="移至回收站"
+                                title={t('sidebar.trash')}
                                 onClick={(e) => {
                                   e.stopPropagation()
                                   void deleteCanvas(c.fullPath)
@@ -262,7 +264,7 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
                             className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
                           >
                             <FileText className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                            <span>打开画布</span>
+                            <span>{t('sidebar.openCanvas')}</span>
                           </ContextMenu.Item>
                           <ContextMenu.Item
                             onSelect={() => {
@@ -272,14 +274,14 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
                             className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
                           >
                             <Pencil className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                            <span>重命名</span>
+                            <span>{t('sidebar.rename')}</span>
                           </ContextMenu.Item>
                           <ContextMenu.Item
                             onSelect={() => void duplicateCanvas(c.fullPath)}
                             className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
                           >
                             <CopyPlus className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                            <span>复制副本</span>
+                            <span>{t('sidebar.duplicate')}</span>
                           </ContextMenu.Item>
                           <ContextMenu.Separator className="my-1 h-px bg-[var(--border-subtle)]" />
                           <ContextMenu.Item
@@ -287,14 +289,14 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
                             className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
                           >
                             <Copy className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                            <span>复制文件地址</span>
+                            <span>{t('sidebar.copyPath')}</span>
                           </ContextMenu.Item>
                           <ContextMenu.Item
                             onSelect={() => void window.workbench.showInFolder(c.fullPath)}
                             className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
                           >
                             <FolderSearch className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                            <span>在资源管理器中显示</span>
+                            <span>{t('sidebar.showInFolder')}</span>
                           </ContextMenu.Item>
                           <ContextMenu.Separator className="my-1 h-px bg-[var(--border-subtle)]" />
                           <ContextMenu.Item
@@ -308,7 +310,9 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
                             )}
                           >
                             <Trash2 className="h-3.5 w-3.5 shrink-0 opacity-80" />
-                            <span>{canDelete ? '移至回收站' : '移至回收站（至少保留一张）'}</span>
+                            <span>
+                              {canDelete ? t('sidebar.trash') : t('sidebar.trashKeepOne')}
+                            </span>
                           </ContextMenu.Item>
                         </ContextMenu.Content>
                       </ContextMenu.Portal>
@@ -334,8 +338,8 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
             <Tooltip
               content={
                 hasAvailableUpdate
-                  ? `Workhome v${appMeta.version}（有可用更新，点击查看）`
-                  : `Workhome v${appMeta.version}（点击检查更新）`
+                  ? t('sidebar.updateAvailable', { version: appMeta.version })
+                  : t('sidebar.checkUpdate', { version: appMeta.version })
               }
               side="top"
             >
@@ -355,10 +359,22 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
 
         <div className="flex shrink-0 items-center gap-0.5">
           <span className="mr-1 whitespace-nowrap text-[10.5px]">
-            {saveState === 'saving' ? '保存中' : saveState === 'dirty' ? '待保存' : '已保存'}
+            {saveState === 'saving'
+              ? t('sidebar.save.saving')
+              : saveState === 'dirty'
+                ? t('sidebar.save.dirty')
+                : t('sidebar.save.saved')}
           </span>
-          <Tooltip content={theme === 'paper' ? '切换石墨深色' : '切换纸与墨浅色'} side="top">
-            <Button size="icon" variant="ghost" onClick={toggleTheme} aria-label="切换主题">
+          <Tooltip
+            content={theme === 'paper' ? t('sidebar.tip.graphite') : t('sidebar.tip.paper')}
+            side="top"
+          >
+            <Button
+              size="icon"
+              variant="ghost"
+              onClick={toggleTheme}
+              aria-label={t('sidebar.aria.theme')}
+            >
               {theme === 'paper' ? (
                 <Moon className="h-3.5 w-3.5" />
               ) : (
@@ -366,12 +382,12 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
               )}
             </Button>
           </Tooltip>
-          <Tooltip content="设置 (Ctrl+,)" side="top">
+          <Tooltip content={t('sidebar.tip.settings')} side="top">
             <Button
               size="icon"
               variant="ghost"
               onClick={() => setSettingsOpen(true)}
-              aria-label="打开设置"
+              aria-label={t('sidebar.aria.settings')}
             >
               <Settings className="h-3.5 w-3.5" />
             </Button>

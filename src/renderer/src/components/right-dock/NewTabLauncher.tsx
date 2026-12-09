@@ -11,6 +11,7 @@ import {
 import type { WorkspaceFileEntry } from '@shared/types'
 import { useWorkbenchStore } from '@/store/workbenchStore'
 import { isImeEvent } from '@/lib/ime'
+import { useT } from '@/lib/i18n'
 
 interface NewTabLauncherProps {
   tabId: string
@@ -30,6 +31,7 @@ function normalizeUrlCandidate(input: string): string | null {
 }
 
 export function NewTabLauncher({ tabId }: NewTabLauncherProps): React.JSX.Element {
+  const { t } = useT()
   const workspaceFolder = useWorkbenchStore((s) => s.workspaceFolder)
   const settings = useWorkbenchStore((s) => s.settings)
   const openRightFeatureTab = useWorkbenchStore((s) => s.openRightFeatureTab)
@@ -103,39 +105,39 @@ export function NewTabLauncher({ tabId }: NewTabLauncherProps): React.JSX.Elemen
   }[] = [
     {
       id: 'files',
-      title: '文件',
-      desc: '浏览工作区目录并查看文档',
+      title: t('newtab.action.files.title'),
+      desc: t('newtab.action.files.desc'),
       icon: <Folder className="h-4.5 w-4.5" />,
       visible: true
     },
     {
       id: 'browser',
-      title: '浏览器',
-      desc: '浏览网页和预览本地应用',
+      title: t('newtab.action.browser.title'),
+      desc: t('newtab.action.browser.desc'),
       icon: <Globe className="h-4.5 w-4.5" />,
       visible: true
     },
     {
       id: 'terminal',
-      title: '终端',
-      desc: '运行命令和查看输出',
+      title: t('newtab.action.terminal.title'),
+      desc: t('newtab.action.terminal.desc'),
       icon: <TerminalIcon className="h-4.5 w-4.5" />,
       visible: true
     },
     {
       id: 'compile',
-      title: '编译预览',
-      desc: '查看画布编译 Markdown 与历史快照',
+      title: t('newtab.action.compile.title'),
+      desc: t('newtab.action.compile.desc'),
       icon: <FileCode2 className="h-4.5 w-4.5" />,
       visible: true
     },
     {
       id: 'review',
-      title: '审查',
+      title: t('newtab.action.review.title'),
       desc:
         changedCount > 0
-          ? `查看代码变更与差异（${changedCount} 处变更）`
-          : '查看代码变更与差异',
+          ? t('newtab.action.review.descCount', { count: changedCount })
+          : t('newtab.action.review.desc'),
       icon: <GitCompareArrows className="h-4.5 w-4.5" />,
       visible: isGitRepo
     }
@@ -157,7 +159,7 @@ export function NewTabLauncher({ tabId }: NewTabLauncherProps): React.JSX.Elemen
                 e.preventDefault()
               }
             }}
-            placeholder="搜索文件或输入网址"
+            placeholder={t('newtab.searchPlaceholder')}
             className="h-10 w-full rounded-full border border-[var(--border-subtle)] bg-[var(--bg-app)] pr-4 pl-10 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none select-text"
           />
         </form>
@@ -174,7 +176,7 @@ export function NewTabLauncher({ tabId }: NewTabLauncherProps): React.JSX.Elemen
                 <Globe className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
                 <span className="min-w-0 flex-1 truncate">{urlCandidate}</span>
                 <span className="shrink-0 whitespace-nowrap rounded-full bg-[var(--bg-muted)] px-2 py-0.5 text-[10.5px] text-[var(--text-secondary)]">
-                  访问网址
+                  {t('newtab.visitUrl')}
                 </span>
               </button>
             )}
@@ -196,7 +198,7 @@ export function NewTabLauncher({ tabId }: NewTabLauncherProps): React.JSX.Elemen
             ))}
             {!urlCandidate && matches.length === 0 && (
               <div className="px-3 py-2.5 text-center text-[11px] text-[var(--text-muted)]">
-                未找到匹配文件
+                {t('newtab.noMatches')}
               </div>
             )}
           </div>
@@ -205,7 +207,7 @@ export function NewTabLauncher({ tabId }: NewTabLauncherProps): React.JSX.Elemen
         {/* Open launcher section matching reference aesthetics */}
         <div className="mt-6">
           <div className="mb-2.5 px-1 text-sm font-semibold tracking-tight text-[var(--text-primary)]">
-            打开
+            {t('newtab.openSection')}
           </div>
 
           <div className="space-y-1.5">
@@ -238,7 +240,7 @@ export function NewTabLauncher({ tabId }: NewTabLauncherProps): React.JSX.Elemen
                     }}
                     className="shrink-0 whitespace-nowrap cursor-pointer rounded-full bg-[var(--bg-muted)] px-3.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--border-strong)]/40"
                   >
-                    打开
+                    {t('newtab.openButton')}
                   </button>
                 </div>
               ))}

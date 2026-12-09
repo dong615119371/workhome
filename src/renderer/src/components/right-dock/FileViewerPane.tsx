@@ -4,6 +4,7 @@ import { Code2, Copy, Eye, Pencil, PlusSquare, RefreshCw, Save } from 'lucide-re
 import type { WorkspaceFileContent } from '@shared/types'
 import { useWorkbenchStore } from '@/store/workbenchStore'
 import { cn } from '@/lib/utils'
+import { useT } from '@/lib/i18n'
 
 interface FileViewerPaneProps {
   filePath: string
@@ -20,6 +21,7 @@ export function FileViewerPane({
   onCopyPath,
   onSendContentToCanvas
 }: FileViewerPaneProps): React.JSX.Element {
+  const { t } = useT()
   const workspaceFolder = useWorkbenchStore((s) => s.workspaceFolder)
   const showToast = useWorkbenchStore((s) => s.showToast)
 
@@ -49,7 +51,7 @@ export function FileViewerPane({
         setDirty(false)
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : '读取文件失败')
+      setError(err instanceof Error ? err.message : t('viewer.readFailed'))
     } finally {
       setLoading(false)
     }
@@ -65,11 +67,11 @@ export function FileViewerPane({
       await window.workbench.saveWorkspaceFile(filePath, draft)
       setFileData((prev) => (prev ? { ...prev, content: draft } : prev))
       setDirty(false)
-      showToast(`已保存 ${fileData.name}`)
+      showToast(t('viewer.saved', { name: fileData.name }))
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '保存文件失败')
+      showToast(err instanceof Error ? err.message : t('viewer.saveFailed'))
     }
-  }, [draft, fileData, filePath, showToast])
+  }, [draft, fileData, filePath, showToast, t])
 
   const isTextEditable =
     (fileData?.kind === 'markdown' || fileData?.kind === 'text') && !fileData.truncated
@@ -79,10 +81,12 @@ export function FileViewerPane({
     const preview =
       fileData.kind === 'markdown' || fileData.kind === 'text'
         ? (editing ? draft : (fileData.content ?? '')).slice(0, 600).trim()
-        : `文件：${relPath}`
+        : t('viewer.fileLabel', { rel: relPath })
     onSendContentToCanvas(
       fileData.name,
-      preview ? `${preview}\n\n来源：\`${relPath}\`` : `来源：\`${relPath}\``
+      preview
+        ? `${preview}\n\n${t('viewer.sourceLabel', { rel: `\`${relPath}\`` })}`
+        : t('viewer.sourceLabel', { rel: `\`${relPath}\`` })
     )
   }
 
@@ -94,7 +98,7 @@ export function FileViewerPane({
           {dirty && (
             <span
               className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--card-stripe-amber)]"
-              title="有未保存改动"
+              title={t('viewer.unsavedTitle')}
             />
           )}
           <span className="min-w-0 truncate font-mono text-[var(--text-muted)]" title={filePath}>
@@ -109,27 +113,27 @@ export function FileViewerPane({
                 <>
                   <button
                     type="button"
-                    title="保存文件 (Ctrl+S)"
+                    title={t('viewer.saveTip')}
                     onClick={() => void saveEdit()}
                     className="flex h-5.5 cursor-pointer items-center gap-1 whitespace-nowrap rounded px-1.5 text-[10.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                   >
                     <Save className="h-3 w-3" />
-                    <span>保存</span>
+                    <span>{t('common.save')}</span>
                   </button>
                   <button
                     type="button"
-                    title="退出编辑"
+                    title={t('viewer.exitEditTip')}
                     onClick={() => setEditing(false)}
                     className="flex h-5.5 cursor-pointer items-center gap-1 whitespace-nowrap rounded px-1.5 text-[10.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                   >
                     <Eye className="h-3 w-3" />
-                    <span>预览</span>
+                    <span>{t('common.preview')}</span>
                   </button>
                 </>
               ) : (
                 <button
                   type="button"
-                  title="编辑文本"
+                  title={t('viewer.editTextTip')}
                   onClick={() => {
                     setDraft(fileData?.content ?? '')
                     setEditing(true)
@@ -137,7 +141,7 @@ export function FileViewerPane({
                   className="flex h-5.5 cursor-pointer items-center gap-1 whitespace-nowrap rounded px-1.5 text-[10.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                 >
                   <Pencil className="h-3 w-3" />
-                  <span>编辑</span>
+                  <span>{t('common.edit')}</span>
                 </button>
               )}
             </>
@@ -146,17 +150,17 @@ export function FileViewerPane({
           {fileData?.kind === 'markdown' && !editing && (
             <button
               type="button"
-              title={rawMode ? '渲染阅读' : '查看源码'}
+              title={rawMode ? t('viewer.renderReading') : t('viewer.viewSource')}
               onClick={() => setRawMode((v) => !v)}
               className="flex h-5.5 cursor-pointer items-center gap-1 whitespace-nowrap rounded px-1.5 text-[10.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
               {rawMode ? <Eye className="h-3 w-3" /> : <Code2 className="h-3 w-3" />}
-              <span>{rawMode ? '阅读' : '源码'}</span>
+              <span>{rawMode ? t('viewer.reading') : t('viewer.source')}</span>
             </button>
           )}
           <button
             type="button"
-            title="复制文件地址"
+            title={t('viewer.copyPathTip')}
             onClick={() => onCopyPath(filePath, relPath)}
             className="flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
@@ -164,7 +168,7 @@ export function FileViewerPane({
           </button>
           <button
             type="button"
-            title="发送到画布成为卡片"
+            title={t('viewer.sendToCanvasTip')}
             onClick={handleSendToCanvas}
             className="flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
@@ -172,7 +176,7 @@ export function FileViewerPane({
           </button>
           <button
             type="button"
-            title="重新读取"
+            title={t('viewer.reloadTip')}
             onClick={() => void loadFile()}
             className="flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
@@ -207,7 +211,9 @@ export function FileViewerPane({
               {error}
             </div>
           ) : !fileData ? (
-            <div className="py-8 text-center text-xs text-[var(--text-muted)]">读取中...</div>
+            <div className="py-8 text-center text-xs text-[var(--text-muted)]">
+              {t('viewer.loading')}
+            </div>
           ) : fileData.kind === 'image' && fileData.dataUrl ? (
             <div className="flex h-full items-center justify-center">
               <img
@@ -218,25 +224,29 @@ export function FileViewerPane({
             </div>
           ) : fileData.kind === 'binary' ? (
             <div className="py-10 text-center text-xs text-[var(--text-muted)]">
-              二进制文件不支持文本预览（{(fileData.size / 1024).toFixed(1)} KB）
+              {t('viewer.binaryUnsupported', {
+                size: (fileData.size / 1024).toFixed(1)
+              })}
             </div>
           ) : fileData.kind === 'too-large' ? (
             <div className="py-10 text-center text-xs text-[var(--text-muted)]">
-              文件过大，暂不支持预览（{(fileData.size / (1024 * 1024)).toFixed(1)} MB）
+              {t('viewer.tooLarge', {
+                size: (fileData.size / (1024 * 1024)).toFixed(1)
+              })}
             </div>
           ) : fileData.kind === 'markdown' && !rawMode ? (
             <article className="wb-doc-md text-[13px] leading-relaxed text-[var(--text-primary)]">
               <ReactMarkdown>{fileData.content ?? ''}</ReactMarkdown>
               {fileData.truncated && (
                 <p className="mt-4 text-[11px] text-[var(--text-muted)]">
-                  （文件超过 512 KB，已截断显示前部内容）
+                  {t('viewer.truncatedNote')}
                 </p>
               )}
             </article>
           ) : (
             <pre className="font-mono text-[12px] leading-relaxed whitespace-pre-wrap break-words text-[var(--text-primary)]">
               {fileData.content ?? ''}
-              {fileData.truncated ? '\n\n…（文件超过 512 KB，已截断）' : ''}
+              {fileData.truncated ? `\n\n${t('viewer.truncatedSuffix')}` : ''}
             </pre>
           )}
         </div>
