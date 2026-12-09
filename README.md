@@ -6,6 +6,14 @@
 
 Workhome 是一款本地优先的桌面工作台（Electron + React + JSON Canvas + 内置终端），将**自由无限白板**与**多标签终端 / 文件浏览 / 代码预览 / 内置浏览器 / Git 审查**融合在同一个窗口里，专为**人类与 AI Agent 的双向思维对齐**而设计。
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/hero-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/hero-light.png">
+    <img alt="Workhome 双向思维白板与实时编译预览" src="./docs/assets/hero-light.png" width="100%">
+  </picture>
+</p>
+
 ---
 
 ## 为什么做 Workhome
@@ -16,6 +24,10 @@ Workhome 的工作流只有两步：
 
 1. **人画思路 -> 一键编译喂给 AI**：在白板上拖拽卡片与语义连线，Workhome 自动将图结构编译为干净的语义 Markdown（纯树 -> 缩进大纲；DAG / 环 -> Mermaid `flowchart LR` + 拓扑分层 + 邻域关系），不含坐标颜色等噪音，一键发送给内置终端里的任意 Agent（Claude Code / Codex / Gemini CLI / Aider 等）。
 2. **AI 画回白板 -> 非破坏性并排对照**：Agent 通过内置 `workhome` CLI 读取画布、开新画布，或在当前画布**右侧空白区**自动排版并落图。CLI 在代码层强制**非破坏性**——永不覆盖或删除人类的既有卡片；主界面实时热刷新且不跳视口，双方思维并排透明可见。
+
+<p align="center">
+  <img alt="Workhome 人机双向白板实时演示：一键编译投喂终端 Agent 并热刷新右侧方案卡片" src="./docs/assets/demo-bidirectional.gif" width="100%">
+</p>
 
 ---
 

@@ -6,6 +6,14 @@
 
 Workhome is a local-first desktop workbench (Electron + React + JSON Canvas + integrated ConPTY terminal) that combines an **infinite freeform canvas** with a **multi-tab work dock** (terminal, file explorer, code/image viewer, built-in browser, Markdown compile preview, and Git diff review)—purpose-built for **bidirectional human-AI thinking alignment**.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/hero-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/hero-light.png">
+    <img alt="Workhome bidirectional whiteboard and live Markdown compile preview" src="./docs/assets/hero-light.png" width="100%">
+  </picture>
+</p>
+
 ---
 
 ## Why Workhome
@@ -16,6 +24,10 @@ Workhome closes the loop in two steps:
 
 1. **Human draws -> Compile cleanly for AI**: Arrange cards and semantic edges on the canvas. Workhome compiles the graph into clean semantic Markdown (pure trees -> indented outlines; DAGs/cycles -> Mermaid `flowchart LR` + topological layers + neighborhoods), stripping visual noise like coordinates and colors, and feeds it directly to any terminal AI Agent (Claude Code, Codex, Gemini CLI, Aider, etc.).
 2. **AI draws back -> Non-destructive side-by-side layout**: Through the bundled `workhome` CLI, Agents can read/compile canvases, create new canvases, or append auto-laid-out proposals into the empty area to the right of your existing cards. The CLI enforces strict **non-destructive append-only** rules in code—pre-existing human cards and edges are never modified or deleted—while the GUI hot-reloads live without shifting your viewport.
+
+<p align="center">
+  <img alt="Workhome bidirectional human-AI whiteboard demo: compile to terminal Agent and live hot-reload side-by-side proposal cards" src="./docs/assets/demo-bidirectional.gif" width="100%">
+</p>
 
 ---
 
