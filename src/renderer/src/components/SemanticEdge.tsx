@@ -197,7 +197,8 @@ export const SemanticEdge = React.memo(function SemanticEdge({
           style={{
             position: 'absolute',
             transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
-            pointerEvents: 'all'
+            pointerEvents: 'all',
+            zIndex: isCapsuleOpen ? 50 : hovered ? 20 : 1
           }}
           className="nodrag nopan whitespace-nowrap"
           onMouseEnter={() => setHovered(true)}

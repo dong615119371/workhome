@@ -129,5 +129,6 @@ describe('main/fs pathGuard & canvasFiles', () => {
     const snapshots = listCompiledSnapshots(tmpDir)
     expect(snapshots).toHaveLength(1)
     expect(snapshots[0].fullPath).toBe(res.snapshotPath)
+    expect(fs.readFileSync(path.join(tmpDir, '.workbench', '.gitignore'), 'utf8')).toContain('*')
   })
 })

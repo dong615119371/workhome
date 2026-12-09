@@ -13,6 +13,7 @@ import {
   sanitizeCanvasBaseName
 } from './pathGuard'
 import { createEmptyCanvasDoc, createStarterCanvasDoc } from './starterCanvas'
+import { ensureWorkbenchGitignore } from './sessionState'
 
 export function ensureWorkspaceReady(folderPath: string, seedIfEmpty = false): WorkspaceInfo {
   fs.mkdirSync(folderPath, { recursive: true })
@@ -190,6 +191,7 @@ export function writeCompiledMarkdown(
   const outDir = path.join(workspaceFolder, '.workbench', 'out')
   const historyDir = path.join(outDir, 'history')
   fs.mkdirSync(historyDir, { recursive: true })
+  ensureWorkbenchGitignore(workspaceFolder)
 
   // Ensure UTF-8 without BOM and LF newlines
   const normalized = markdown.replace(/\r\n/g, '\n')

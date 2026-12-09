@@ -278,9 +278,20 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
           if (ev.shiftKey) return false
         }
         if (mod && ev.key.toLowerCase() === 'v') {
-          void navigator.clipboard.readText().then((txt) => {
-            if (txt) term.paste(txt)
-          })
+          if (ev.shiftKey) {
+            ev.preventDefault()
+            void navigator.clipboard
+              .readText()
+              .then((txt) => {
+                if (txt) term.paste(txt)
+              })
+              .catch(() => {
+                // Ignore clipboard permission/focus failure
+              })
+            return false
+          }
+          // Let Chromium's native `paste` event feed xterm's built-in paste listener once,
+          // preventing duplicate text from clipboard-based voice typing and Ctrl+V.
           return false
         }
         return true

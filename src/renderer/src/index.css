@@ -182,6 +182,11 @@
   transition: stroke-width 120ms ease, opacity 120ms ease;
 }
 
+/* Keep edge labels & active relation editor capsules above selected cards (z-index: 1000) */
+.react-flow__edgelabel-renderer {
+  z-index: 1002;
+}
+
 .wb-edge-new {
   animation: edge-draw 160ms ease-out;
 }

@@ -381,9 +381,16 @@ export function appendSubgraphToDoc(
     })
   })
 
-  // Compute origin to the right of existing bounding box unless explicit origin provided
+  // Compute origin to the right of existing bounding box unless explicit origin provided.
+  // Use generous spacing when bridging complex subgraphs so cross-zone routing stays airy.
   const bounds = computeCanvasBounds(prevNodes)
-  const gap = options.gap ?? 180
+  const hasCrossZoneEdges = edges.some((e) => {
+    const fromInBatch = refToKey.has(e.from.trim()) || refToKey.has(normalizeCardCid(e.from) ?? '')
+    const toInBatch = refToKey.has(e.to.trim()) || refToKey.has(normalizeCardCid(e.to) ?? '')
+    return fromInBatch !== toInBatch
+  })
+  const defaultGap = hasCrossZoneEdges || preparedCards.length >= 5 ? 280 : 220
+  const gap = options.gap ?? defaultGap
   const originX = options.originX ?? (bounds.empty ? 60 : bounds.maxX + gap)
   const originY = options.originY ?? (bounds.empty ? 60 : bounds.minY)
 

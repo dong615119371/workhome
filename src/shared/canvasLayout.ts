@@ -215,8 +215,6 @@ export function layoutSubgraph(
   const direction = options.direction ?? 'lr'
   const originX = Math.round(options.originX ?? 60)
   const originY = Math.round(options.originY ?? 60)
-  const colGap = options.colGap ?? 96
-  const rowGap = options.rowGap ?? 44
 
   const result = new Map<string, RectBox>()
   const sizeByKey = new Map<string, { width: number; height: number }>()
@@ -246,6 +244,18 @@ export function layoutSubgraph(
   const internalEdges = edges.filter(
     (e) => autoSet.has(e.fromKey) && autoSet.has(e.toKey) && e.fromKey !== e.toKey
   )
+
+  // Generous spacing with adaptive expansion when graphs have dense branching/edges
+  const outCounts = new Map<string, number>()
+  const inCounts = new Map<string, number>()
+  for (const e of internalEdges) {
+    outCounts.set(e.fromKey, (outCounts.get(e.fromKey) ?? 0) + 1)
+    inCounts.set(e.toKey, (inCounts.get(e.toKey) ?? 0) + 1)
+  }
+  const maxDegree = Math.max(0, ...outCounts.values(), ...inCounts.values())
+  const isDense = internalEdges.length >= 6 || maxDegree >= 3 || autoKeys.length >= 7
+  const colGap = options.colGap ?? (isDense ? 168 : 136)
+  const rowGap = options.rowGap ?? (isDense ? 80 : 64)
 
   if (direction === 'grid' || internalEdges.length === 0) {
     const cols = autoKeys.length <= 2 ? autoKeys.length : Math.min(3, Math.ceil(Math.sqrt(autoKeys.length)))
