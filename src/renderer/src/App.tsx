@@ -174,7 +174,20 @@ export function App(): React.JSX.Element {
             : (templates.find((tpl) => tpl.id === curSettings.injectionTemplateId) ??
               templates[0]
             ).template
-        const compileOptions = toCompileOptions(curSettings, activeCanvasName)
+        const hasSubCanvasLinks = rawDoc.nodes.some(
+          (n) =>
+            n.type === 'file' &&
+            typeof n.file === 'string' &&
+            n.file.trim().toLowerCase().endsWith('.canvas')
+        )
+        const subCanvases =
+          hasSubCanvasLinks && activePath && window.workbench.loadSubCanvasBundle
+            ? await window.workbench.loadSubCanvasBundle(activePath, rawDoc).catch(() => undefined)
+            : undefined
+        const compileOptions = {
+          ...toCompileOptions(curSettings, activeCanvasName),
+          ...(subCanvases ? { subCanvases } : {})
+        }
 
         const writeAndFeed = async (
           markdown: string,
@@ -215,22 +228,28 @@ export function App(): React.JSX.Element {
             compiled.markdown,
             t('app.toast.fedSelected', { count: selectedIds.length, rel: '{rel}' })
           )
-          if (res.fed) state.recordFedDoc(activePath, rawDoc, res.tabId)
+          if (res.fed) state.recordFedDoc(activePath, rawDoc, res.tabId, subCanvases)
           return
         }
 
         if (scope === 'diff') {
           const prevDoc = baselineKey ? state.lastFedDocByCanvas[baselineKey] : undefined
+          const prevSubCanvases = baselineKey
+            ? state.lastFedSubCanvasesByCanvas[baselineKey]
+            : undefined
           if (!prevDoc) {
             const compiled = compileCanvasToMarkdown(rawDoc, compileOptions)
             const res = await writeAndFeed(
               compiled.markdown,
               t('app.toast.firstFeedBaseline', { rel: '{rel}' })
             )
-            if (res.fed) state.recordFedDoc(activePath, rawDoc, res.tabId)
+            if (res.fed) state.recordFedDoc(activePath, rawDoc, res.tabId, subCanvases)
             return
           }
-          const diff = compileCanvasDiffToMarkdown(prevDoc, rawDoc, compileOptions)
+          const diff = compileCanvasDiffToMarkdown(prevDoc, rawDoc, {
+            ...compileOptions,
+            ...(prevSubCanvases ? { prevSubCanvases } : {})
+          })
           if (!diff.hasChanges) {
             showToast(t('app.toast.noCanvasChanges'))
             return
@@ -239,7 +258,7 @@ export function App(): React.JSX.Element {
             diff.markdown,
             t('app.toast.diffFeed', { summary: formatDiffSummary(t, diff), rel: '{rel}' })
           )
-          if (res.fed) state.recordFedDoc(activePath, rawDoc, res.tabId)
+          if (res.fed) state.recordFedDoc(activePath, rawDoc, res.tabId, subCanvases)
           return
         }
 
@@ -248,7 +267,7 @@ export function App(): React.JSX.Element {
           compiled.markdown,
           t('app.toast.feedFull', { rel: '{rel}' })
         )
-        if (res.fed) state.recordFedDoc(activePath, rawDoc, res.tabId)
+        if (res.fed) state.recordFedDoc(activePath, rawDoc, res.tabId, subCanvases)
       } catch (err) {
         showToast(
           t('app.toast.feedFailed', {

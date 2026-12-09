@@ -19,6 +19,7 @@ import {
   listCompiledSnapshots,
   listWorkspaceCanvases,
   listWorkspaceDir,
+  loadSubCanvasBundle,
   readCanvasFile,
   readWorkspaceFile,
   renameCanvasFile,
@@ -224,6 +225,10 @@ function registerIpc(): void {
 
   ipcMain.handle('workspace:readCanvas', (_e, filePath: string) => {
     return readCanvasFile(filePath, requireActiveWorkspace())
+  })
+
+  ipcMain.handle('workspace:loadSubCanvasBundle', (_e, filePath: string, rootDoc: CanvasDoc) => {
+    return loadSubCanvasBundle(requireActiveWorkspace(), filePath, rootDoc)
   })
 
   ipcMain.handle('workspace:saveCanvas', (_e, filePath: string, doc: CanvasDoc) => {

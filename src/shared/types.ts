@@ -90,6 +90,29 @@ export interface WorkspaceExternalChangeEvent {
   canvases: CanvasFileSummary[]
 }
 
+export interface SubCanvasBundleEntry {
+  /** Canonical normalized key (workspace-relative POSIX path, lowercased on Windows). */
+  key: string
+  /** Short display name without `.canvas` (e.g. `jin`). */
+  name: string
+  /** Workspace-relative path without `.canvas` (e.g. `sub/jin`), used to disambiguate duplicate names. */
+  relName: string
+  /** Parsed canvas document. */
+  doc: CanvasDoc
+}
+
+export interface SubCanvasBundle {
+  /** Canonical key of the root canvas being compiled (used for cycle detection). */
+  rootKey: string
+  /** Map from canonical key -> parsed sub-canvas document entry. */
+  entries: Record<string, SubCanvasBundleEntry>
+  /**
+   * Map from `${fromKey}::${rawRef.trim()}` -> target canonical key.
+   * Built in Node/main with real filesystem resolution and workspace path guard.
+   */
+  refMap: Record<string, string>
+}
+
 export interface CompileResult {
   markdown: string
   cardCount: number
@@ -97,6 +120,7 @@ export interface CompileResult {
   isolatedCount: number
   cycleEdgeCount: number
   componentCount: number
+  subCanvasCount?: number
   topology: 'empty' | 'tree' | 'dag'
 }
 

@@ -9,6 +9,7 @@ import type {
   PtyDataEvent,
   PtyExitEvent,
   PtySpawnOptions,
+  SubCanvasBundle,
   UpdateApplyResult,
   UpdateCheckResult,
   UpdateDownloadProgressEvent,
@@ -25,6 +26,7 @@ export interface WorkbenchApi {
   setActiveCanvas: (filePath: string | null, canvasName: string) => Promise<void>
   listCanvases: (folderPath: string) => Promise<WorkspaceInfo>
   readCanvas: (filePath: string) => Promise<CanvasDoc>
+  loadSubCanvasBundle: (filePath: string, rootDoc: CanvasDoc) => Promise<SubCanvasBundle>
   saveCanvas: (filePath: string, doc: CanvasDoc) => Promise<{ ok: boolean }>
   createCanvas: (
     folderPath: string,
@@ -99,6 +101,8 @@ const api: WorkbenchApi = {
     ipcRenderer.invoke('workspace:setActiveCanvas', filePath, canvasName),
   listCanvases: (folderPath) => ipcRenderer.invoke('workspace:listCanvases', folderPath),
   readCanvas: (filePath) => ipcRenderer.invoke('workspace:readCanvas', filePath),
+  loadSubCanvasBundle: (filePath, rootDoc) =>
+    ipcRenderer.invoke('workspace:loadSubCanvasBundle', filePath, rootDoc),
   saveCanvas: (filePath, doc) => ipcRenderer.invoke('workspace:saveCanvas', filePath, doc),
   createCanvas: (folderPath, name) => ipcRenderer.invoke('workspace:createCanvas', folderPath, name),
   renameCanvas: (oldPath, newName) => ipcRenderer.invoke('workspace:renameCanvas', oldPath, newName),

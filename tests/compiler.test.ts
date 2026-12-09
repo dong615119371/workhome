@@ -4,7 +4,8 @@ import {
   allocateNextCid,
   compareCardCid,
   normalizeCardCid,
-  type CanvasDoc
+  type CanvasDoc,
+  type SubCanvasBundle
 } from '@shared/types'
 
 describe('card ID helpers (A0..Z999 & freed slot reuse)', () => {
@@ -494,18 +495,18 @@ describe('compileCanvasToMarkdown', () => {
     const treeRes = compileCanvasToMarkdown(treeDoc, { canvasName: 'Subs' })
     expect(treeRes.topology).toBe('tree')
     expect(treeRes.markdown).toContain(
-      '- [A1] Child canvas: open it\n  [Sub-canvas: sub/child.canvas]'
+      '- [A1] Child canvas: open it\n  [Sub: sub/child]'
     )
     // Normal text cards inline short single-line body
     expect(treeRes.markdown).toContain('  - (child) [A2] Plain: plain body')
     // Non-.canvas file nodes are never marked
     expect(treeRes.markdown).toContain('## Unconnected\n- [B1] Notes file')
-    expect(treeRes.markdown).not.toContain('[Sub-canvas: notes.md]')
+    expect(treeRes.markdown).not.toContain('[Sub: notes.md]')
     // .canvas detection is case-insensitive and trims surrounding whitespace
-    expect(treeRes.markdown).toContain('- [B2] Deep\n  [Sub-canvas: Deep.CANVAS]')
+    expect(treeRes.markdown).toContain('- [B2] Deep\n  [Sub: Deep]')
     // Strips `]` and collapses `\r`/`\n` to spaces, placed after multi-line body
     expect(treeRes.markdown).toContain(
-      '- [B3] Sanitized\n  line a\n  line b\n  [Sub-canvas: sub/evil line2 line3.canvas]'
+      '- [B3] Sanitized\n  line a\n  line b\n  [Sub: sub/evil line2 line3]'
     )
 
     const dagDoc: CanvasDoc = {
@@ -534,10 +535,196 @@ describe('compileCanvasToMarkdown', () => {
 
     const dagRes = compileCanvasToMarkdown(dagDoc, { canvasName: 'Dag' })
     expect(dagRes.topology).toBe('dag')
-    // Body appears immediately after heading, followed by sanitized [Sub-canvas: ...] and incident edges
+    // Body appears immediately after heading, followed by sanitized [Sub: ...] and incident edges
     expect(dagRes.markdown).toContain(
-      '### [B2] Right\nright details\n[Sub-canvas: sub/deepname part.canvas]\n← [A1] (p) | → [C1] (j)'
+      '### [B2] Right\nright details\n[Sub: sub/deepname part]\n← [A1] (p) | → [C1] (j)'
     )
+  })
+
+  it('expands linked sub-canvases sequentially as Sub1/Sub2 and breaks mutual cycles cleanly', () => {
+    const jinnDoc: CanvasDoc = {
+      nodes: [
+        {
+          id: 'n1',
+          type: 'file',
+          file: 'jin.canvas',
+          x: 0,
+          y: 0,
+          width: 260,
+          height: 120,
+          'x-wb': { cid: 'C1', title: 'jin', body: '' }
+        },
+        {
+          id: 'n2',
+          type: 'text',
+          x: 0,
+          y: -150,
+          width: 260,
+          height: 120,
+          'x-wb': { cid: 'C2', title: '', body: '' }
+        }
+      ],
+      edges: [{ id: 'e1', fromNode: 'n2', toNode: 'n1', label: 'hu' }]
+    }
+
+    const jinDoc: CanvasDoc = {
+      nodes: [
+        {
+          id: 'm1',
+          type: 'file',
+          file: 'jinn.canvas',
+          x: 0,
+          y: 0,
+          width: 260,
+          height: 120,
+          'x-wb': { cid: 'C1', title: 'jinn', body: '' }
+        },
+        {
+          id: 'm2',
+          type: 'text',
+          x: 0,
+          y: -150,
+          width: 260,
+          height: 120,
+          'x-wb': { cid: 'C2', title: '', body: '' }
+        }
+      ],
+      edges: [{ id: 'e2', fromNode: 'm1', toNode: 'm2', label: 'uh' }]
+    }
+
+    const bundle: SubCanvasBundle = {
+      rootKey: 'jinn.canvas',
+      entries: {
+        'jin.canvas': { key: 'jin.canvas', name: 'jin', relName: 'jin', doc: jinDoc }
+      },
+      refMap: {
+        'jinn.canvas::jin.canvas': 'jin.canvas',
+        'jin.canvas::jinn.canvas': 'jinn.canvas'
+      }
+    }
+
+    const res = compileCanvasToMarkdown(jinnDoc, { canvasName: 'jinn', subCanvases: bundle })
+    expect(res.subCanvasCount).toBe(1)
+    expect(res.markdown).toBe(
+      [
+        '# jinn',
+        '',
+        '- [C2] (Untitled)',
+        '  - (hu) [C1] jin',
+        '    [Sub1: jin]',
+        '',
+        '## Sub',
+        '',
+        '### Sub1: jin',
+        '- [C1] jinn',
+        '  [-> jinn (cycle)]',
+        '  - (uh) [C2] (Untitled)',
+        ''
+      ].join('\n')
+    )
+  })
+
+  it('handles nested lineage, duplicate-name disambiguation, diamond reuse, missing links and depth limits', () => {
+    const rootDoc: CanvasDoc = {
+      nodes: [
+        { id: 'r1', type: 'file', file: 'a/plan.canvas', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A1', title: 'Plan A' } },
+        { id: 'r2', type: 'file', file: 'b/plan.canvas', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A2', title: 'Plan B' } },
+        { id: 'r3', type: 'file', file: 'ghost.canvas', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A3', title: 'Ghost' } }
+      ],
+      edges: [
+        { id: 'e1', fromNode: 'r1', toNode: 'r2' },
+        { id: 'e2', fromNode: 'r2', toNode: 'r3' }
+      ]
+    }
+    const planADoc: CanvasDoc = {
+      nodes: [
+        { id: 'pa1', type: 'file', file: 'shared.canvas', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C1', title: 'Shared' } }
+      ],
+      edges: []
+    }
+    const planBDoc: CanvasDoc = {
+      nodes: [
+        { id: 'pb1', type: 'file', file: 'shared.canvas', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C1', title: 'Shared again' } }
+      ],
+      edges: []
+    }
+    const sharedDoc: CanvasDoc = {
+      nodes: [
+        { id: 's1', type: 'file', file: 'deep.canvas', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C1', title: 'Deep' } }
+      ],
+      edges: []
+    }
+
+    const bundle: SubCanvasBundle = {
+      rootKey: 'root.canvas',
+      entries: {
+        'a/plan.canvas': { key: 'a/plan.canvas', name: 'plan', relName: 'a/plan', doc: planADoc },
+        'b/plan.canvas': { key: 'b/plan.canvas', name: 'plan', relName: 'b/plan', doc: planBDoc },
+        'shared.canvas': { key: 'shared.canvas', name: 'shared', relName: 'shared', doc: sharedDoc }
+      },
+      refMap: {
+        'root.canvas::a/plan.canvas': 'a/plan.canvas',
+        'root.canvas::b/plan.canvas': 'b/plan.canvas',
+        'a/plan.canvas::shared.canvas': 'shared.canvas',
+        'b/plan.canvas::shared.canvas': 'shared.canvas',
+        'shared.canvas::deep.canvas': 'deep.canvas'
+      }
+    }
+
+    const res = compileCanvasToMarkdown(rootDoc, {
+      canvasName: 'Root',
+      subCanvases: bundle,
+      maxSubDepth: 2
+    })
+
+    // Ambiguous "plan" disambiguated via relName
+    expect(res.markdown).toContain('[Sub1: a/plan]')
+    expect(res.markdown).toContain('[Sub2: b/plan]')
+    expect(res.markdown).toContain('[Sub: ghost (missing)]')
+    expect(res.markdown).toContain('### Sub1: a/plan')
+    expect(res.markdown).toContain('### Sub2: b/plan')
+    // Shared diamond referenced from both Sub1 and Sub2, expanded only once with parent lineage
+    expect(res.markdown.match(/### Sub3: shared/g)?.length).toBe(1)
+    expect(res.markdown).toContain("### Sub3: shared (a/plan's sub)")
+    expect(res.markdown.match(/\[Sub3: shared\]/g)?.length).toBe(2)
+    // Depth 3 link stops cleanly at maxSubDepth: 2
+    expect(res.markdown).toContain('[Sub: deep (depth limit)]')
+  })
+
+  it('demotes headings inside DAG sub-canvases so they nest cleanly under ### Sub1', () => {
+    const rootDoc: CanvasDoc = {
+      nodes: [
+        { id: 'r1', type: 'file', file: 'flow.canvas', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C1', title: 'Flow' } }
+      ],
+      edges: []
+    }
+    const dagSub: CanvasDoc = {
+      nodes: [
+        { id: 'a', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A1', title: 'Start' } },
+        { id: 'b', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'B1', title: 'Left' } },
+        { id: 'c', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'B2', title: 'Right' } },
+        { id: 'd', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C1', title: 'End' } }
+      ],
+      edges: [
+        { id: 'e1', fromNode: 'a', toNode: 'b' },
+        { id: 'e2', fromNode: 'a', toNode: 'c' },
+        { id: 'e3', fromNode: 'b', toNode: 'd' },
+        { id: 'e4', fromNode: 'c', toNode: 'd' }
+      ]
+    }
+    const bundle: SubCanvasBundle = {
+      rootKey: 'root.canvas',
+      entries: {
+        'flow.canvas': { key: 'flow.canvas', name: 'flow', relName: 'flow', doc: dagSub }
+      },
+      refMap: { 'root.canvas::flow.canvas': 'flow.canvas' }
+    }
+
+    const res = compileCanvasToMarkdown(rootDoc, { canvasName: 'Root', subCanvases: bundle })
+    expect(res.markdown).toContain('### Sub1: flow')
+    expect(res.markdown).toContain('#### Structure')
+    expect(res.markdown).toContain('#### Cards')
+    expect(res.markdown).toContain('##### [A1] Start')
   })
 })
 
@@ -686,8 +873,8 @@ describe('compileCanvasDiffToMarkdown', () => {
     expect(res.updatedCount).toBe(1)
     expect(res.removedCount).toBe(0)
     expect(res.markdown).toContain('## Updated Cards')
-    expect(res.markdown).toContain('### [B1] Sub\nsub body\n[Sub-canvas: b.canvas]')
-    expect(res.markdown).not.toContain('[Sub-canvas: a.canvas]')
+    expect(res.markdown).toContain('### [B1] Sub\nsub body\n[Sub: b]')
+    expect(res.markdown).not.toContain('[Sub: a]')
 
     // Adding a sub-canvas link to a plain text card also counts as an update (and sanitizes `]` / newlines)
     const plainBefore: CanvasDoc = { nodes: [card('n1', 'A1', 'Root', 'body')], edges: [] }
@@ -698,6 +885,59 @@ describe('compileCanvasDiffToMarkdown', () => {
     const linkedRes = compileCanvasDiffToMarkdown(plainBefore, linkedAfter, { canvasName: 'Plan' })
     expect(linkedRes.hasChanges).toBe(true)
     expect(linkedRes.updatedCount).toBe(1)
-    expect(linkedRes.markdown).toContain('### [A1] Root\nbody\n[Sub-canvas: x y.canvas]')
+    expect(linkedRes.markdown).toContain('### [A1] Root\nbody\n[Sub: x y]')
+  })
+
+  it('detects edits inside a linked sub-canvas even when the root canvas is unchanged', () => {
+    const rootDoc: CanvasDoc = {
+      nodes: [
+        {
+          id: 'n1',
+          type: 'file',
+          file: 'jin.canvas',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': { cid: 'C1', title: 'jin' }
+        }
+      ],
+      edges: []
+    }
+    const prevJin: CanvasDoc = {
+      nodes: [card('m1', 'C1', 'Old step', 'v1')],
+      edges: []
+    }
+    const nextJin: CanvasDoc = {
+      nodes: [card('m1', 'C1', 'Old step', 'v2'), card('m2', 'C2', 'New step', 'added')],
+      edges: []
+    }
+    const makeBundle = (doc: CanvasDoc): SubCanvasBundle => ({
+      rootKey: 'jinn.canvas',
+      entries: { 'jin.canvas': { key: 'jin.canvas', name: 'jin', relName: 'jin', doc } },
+      refMap: { 'jinn.canvas::jin.canvas': 'jin.canvas' }
+    })
+
+    const unchanged = compileCanvasDiffToMarkdown(rootDoc, rootDoc, {
+      canvasName: 'jinn',
+      prevSubCanvases: makeBundle(prevJin),
+      subCanvases: makeBundle(prevJin)
+    })
+    expect(unchanged.hasChanges).toBe(false)
+
+    const changed = compileCanvasDiffToMarkdown(rootDoc, rootDoc, {
+      canvasName: 'jinn',
+      prevSubCanvases: makeBundle(prevJin),
+      subCanvases: makeBundle(nextJin)
+    })
+    expect(changed.hasChanges).toBe(true)
+    expect(changed.subCanvasChangedCount).toBe(1)
+    expect(changed.markdown).toContain('1 sub changes')
+    expect(changed.markdown).toContain('## Sub')
+    expect(changed.markdown).toContain('### Sub1: jin (diff)')
+    expect(changed.markdown).toContain('#### Added Cards')
+    expect(changed.markdown).toContain('##### [C2] New step')
+    expect(changed.markdown).toContain('#### Updated Cards')
+    expect(changed.markdown).toContain('##### [C1] Old step\nv2')
   })
 })

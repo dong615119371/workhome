@@ -26,6 +26,7 @@ import {
   createEmptyCanvasDoc,
   duplicateCanvasFile,
   listWorkspaceCanvases,
+  loadSubCanvasBundle,
   readCanvasFile,
   readWorkspaceSessionState,
   sanitizeCanvasBaseName,
@@ -465,10 +466,12 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         }
         const maxBodyChars = getNumberFlag(parsed.flags, 'max-body') ?? 1200
         const canvasName = path.basename(canvasPath, path.extname(canvasPath))
+        const subCanvases = loadSubCanvasBundle(workspaceFolder, canvasPath, doc)
         const compiled = compileCanvasToMarkdown(doc, {
           canvasName,
           mode: modeRaw as CompileMode,
-          maxBodyChars
+          maxBodyChars,
+          subCanvases
         })
         const shouldWrite = getBoolFlag(parsed.flags, 'write')
         const written = shouldWrite

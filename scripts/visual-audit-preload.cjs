@@ -315,6 +315,7 @@ const mockApi = {
     canvases: CANVAS_SUMMARIES.map((c) => ({ ...c }))
   }),
   readCanvas: async (filePath) => findCanvasDoc(filePath),
+  loadSubCanvasBundle: async () => ({ rootKey: '', entries: {}, refMap: {} }),
   saveCanvas: async () => ({ ok: true }),
   createCanvas: async (_folderPath, name) => {
     const fileName = `${name}.canvas`
@@ -374,7 +375,7 @@ const mockApi = {
   // App / updater
   getAppMeta: async () => ({
     name: 'Workhome',
-    version: '0.4.2',
+    version: '0.4.3',
     isPackaged: false,
     platform: 'win32',
     arch: 'x64',
@@ -382,17 +383,17 @@ const mockApi = {
   }),
   checkForUpdates: async () => ({
     status: 'up-to-date',
-    currentVersion: '0.4.2',
+    currentVersion: '0.4.3',
     repoSlug: 'dong615119371/workhome',
     checkedAt: Date.now()
   }),
   downloadUpdate: async (release) => ({
     status: 'downloaded',
-    version: (release && release.version) || '0.4.2',
+    version: (release && release.version) || '0.4.3',
     receivedBytes: 1024,
     totalBytes: 1024,
     percent: 100,
-    filePath: `${WORKSPACE_FOLDER}\\updates\\workhome-0.4.2.zip`
+    filePath: `${WORKSPACE_FOLDER}\\updates\\workhome-0.4.3.zip`
   }),
   applyDownloadedUpdate: async () => ({
     ok: true,

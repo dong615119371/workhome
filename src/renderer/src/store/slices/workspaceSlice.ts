@@ -25,6 +25,7 @@ export function createWorkspaceSlice(
     saveState: 'saved',
     canvasBreadcrumbs: [],
     lastFedDocByCanvas: {},
+    lastFedSubCanvasesByCanvas: {},
 
     initWorkspace: async () => {
       const info = await window.workbench.initDefaultWorkspace()
@@ -282,33 +283,53 @@ export function createWorkspaceSlice(
       get().showToast(tIn(get().settings.locale, 'workspace.toast.subCanvasUnlinked'))
     },
 
-    recordFedDoc: (canvasPath, doc, terminalTabId) => {
+    recordFedDoc: (canvasPath, doc, terminalTabId, subCanvases) => {
       const key = makeFedBaselineKey(canvasPath, terminalTabId)
       if (!key) return
-      set((s) => ({ lastFedDocByCanvas: { ...s.lastFedDocByCanvas, [key]: doc } }))
+      set((s) => {
+        const nextSubs = { ...s.lastFedSubCanvasesByCanvas }
+        if (subCanvases) {
+          nextSubs[key] = subCanvases
+        } else {
+          delete nextSubs[key]
+        }
+        return {
+          lastFedDocByCanvas: { ...s.lastFedDocByCanvas, [key]: doc },
+          lastFedSubCanvasesByCanvas: nextSubs
+        }
+      })
     },
 
     clearFedDoc: (canvasPath, terminalTabId) => {
       const key = makeFedBaselineKey(canvasPath, terminalTabId)
       if (!key) return
       set((s) => {
-        if (!(key in s.lastFedDocByCanvas)) return {}
+        if (!(key in s.lastFedDocByCanvas) && !(key in s.lastFedSubCanvasesByCanvas)) return {}
         const next = { ...s.lastFedDocByCanvas }
+        const nextSubs = { ...s.lastFedSubCanvasesByCanvas }
         delete next[key]
-        return { lastFedDocByCanvas: next }
+        delete nextSubs[key]
+        return { lastFedDocByCanvas: next, lastFedSubCanvasesByCanvas: nextSubs }
       })
     },
 
     clearFedDocsForTerminal: (terminalTabId) => {
       const suffix = `::${terminalTabId}`
       set((s) => {
-        const keys = Object.keys(s.lastFedDocByCanvas)
-        if (!keys.some((k) => k.endsWith(suffix))) return {}
+        const docKeys = Object.keys(s.lastFedDocByCanvas)
+        const subKeys = Object.keys(s.lastFedSubCanvasesByCanvas)
+        if (!docKeys.some((k) => k.endsWith(suffix)) && !subKeys.some((k) => k.endsWith(suffix))) {
+          return {}
+        }
         const next = { ...s.lastFedDocByCanvas }
-        for (const k of keys) {
+        const nextSubs = { ...s.lastFedSubCanvasesByCanvas }
+        for (const k of docKeys) {
           if (k.endsWith(suffix)) delete next[k]
         }
-        return { lastFedDocByCanvas: next }
+        for (const k of subKeys) {
+          if (k.endsWith(suffix)) delete nextSubs[k]
+        }
+        return { lastFedDocByCanvas: next, lastFedSubCanvasesByCanvas: nextSubs }
       })
     },
 
@@ -402,6 +423,7 @@ export function createWorkspaceSlice(
           const oldKey = normalizePathKey(filePath)
           const newKey = normalizePathKey(updated.fullPath)
           const fedDocs = { ...s.lastFedDocByCanvas }
+          const fedSubs = { ...s.lastFedSubCanvasesByCanvas }
           if (oldKey && oldKey !== newKey) {
             const oldPrefix = `${oldKey}::`
             for (const key of Object.keys(fedDocs)) {
@@ -411,6 +433,15 @@ export function createWorkspaceSlice(
               } else if (key.startsWith(oldPrefix)) {
                 fedDocs[`${newKey}::${key.slice(oldPrefix.length)}`] = fedDocs[key]
                 delete fedDocs[key]
+              }
+            }
+            for (const key of Object.keys(fedSubs)) {
+              if (key === oldKey) {
+                fedSubs[newKey] = fedSubs[key]
+                delete fedSubs[key]
+              } else if (key.startsWith(oldPrefix)) {
+                fedSubs[`${newKey}::${key.slice(oldPrefix.length)}`] = fedSubs[key]
+                delete fedSubs[key]
               }
             }
           }
@@ -462,7 +493,8 @@ export function createWorkspaceSlice(
             activeCanvasName: wasActive ? updated.name : s.activeCanvasName,
             nodes: nextNodes,
             canvasBreadcrumbs: nextBreadcrumbs,
-            lastFedDocByCanvas: fedDocs
+            lastFedDocByCanvas: fedDocs,
+            lastFedSubCanvasesByCanvas: fedSubs
           }
         })
         if (samePath(get().activeCanvasPath, updated.fullPath)) {

@@ -11,6 +11,7 @@ export {
   ensureWorkspaceReady,
   listCompiledSnapshots,
   listWorkspaceCanvases,
+  loadSubCanvasBundle,
   readCanvasFile,
   renameCanvasFile,
   saveCanvasFile,

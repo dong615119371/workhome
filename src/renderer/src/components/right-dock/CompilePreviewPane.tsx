@@ -1,7 +1,11 @@
 import * as React from 'react'
 import { Check, Copy, History, Send, Settings, Terminal } from 'lucide-react'
 import { compileCanvasDiffToMarkdown, compileCanvasToMarkdown } from '@shared/compiler'
-import { type CompiledSnapshotItem, type FeedScopeMode } from '@shared/types'
+import {
+  type CompiledSnapshotItem,
+  type FeedScopeMode,
+  type SubCanvasBundle
+} from '@shared/types'
 import { getLocalizedInjectionTemplates } from '@shared/i18n'
 import { useWorkbenchStore, type RightTab } from '@/store/workbenchStore'
 import {
@@ -38,12 +42,14 @@ export function CompilePreviewPane({
 }: CompilePreviewPaneProps): React.JSX.Element {
   const { t, locale } = useT()
   const workspaceFolder = useWorkbenchStore((s) => s.workspaceFolder)
+  const canvases = useWorkbenchStore((s) => s.canvases)
   const nodes = useWorkbenchStore((s) => s.nodes)
   const edges = useWorkbenchStore((s) => s.edges)
   const nextCid = useWorkbenchStore((s) => s.nextCid)
   const activeCanvasName = useWorkbenchStore((s) => s.activeCanvasName)
   const activeCanvasPath = useWorkbenchStore((s) => s.activeCanvasPath)
   const lastFedDocByCanvas = useWorkbenchStore((s) => s.lastFedDocByCanvas)
+  const lastFedSubCanvasesByCanvas = useWorkbenchStore((s) => s.lastFedSubCanvasesByCanvas)
   const clearFedDoc = useWorkbenchStore((s) => s.clearFedDoc)
   const rightTabs = useWorkbenchStore((s) => s.rightTabs)
   const activeRightTabId = useWorkbenchStore((s) => s.activeRightTabId)
@@ -77,18 +83,64 @@ export function CompilePreviewPane({
   const scope = settings.feedScopeMode
   const baselineKey = makeFedBaselineKey(activeCanvasPath, effectiveTargetId)
   const prevDoc = baselineKey ? lastFedDocByCanvas[baselineKey] : undefined
+  const prevSubCanvases = baselineKey ? lastFedSubCanvasesByCanvas[baselineKey] : undefined
+
+  const linkedRefsSignature = React.useMemo(
+    () =>
+      nodes
+        .map((n) => n.data.linkedCanvasFile?.trim() ?? '')
+        .filter((f) => f.toLowerCase().endsWith('.canvas'))
+        .sort()
+        .join('\u0000'),
+    [nodes]
+  )
+
+  const [subCanvases, setSubCanvases] = React.useState<SubCanvasBundle | undefined>(undefined)
+
+  React.useEffect(() => {
+    if (!workspaceFolder || !activeCanvasPath || !linkedRefsSignature) {
+      setSubCanvases(undefined)
+      return
+    }
+    const loader = window.workbench.loadSubCanvasBundle
+    if (!loader) {
+      setSubCanvases(undefined)
+      return
+    }
+    let cancelled = false
+    const rawDoc = getCurrentRawDoc()
+    void loader(activeCanvasPath, rawDoc)
+      .then((bundle) => {
+        if (!cancelled) setSubCanvases(bundle)
+      })
+      .catch(() => {
+        if (!cancelled) setSubCanvases(undefined)
+      })
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceFolder, activeCanvasPath, linkedRefsSignature, canvases])
 
   const fullCompiled = React.useMemo(
     () =>
-      compileCanvasToMarkdown(
-        getCurrentRawDoc(),
-        toCompileOptions(
+      compileCanvasToMarkdown(getCurrentRawDoc(), {
+        ...toCompileOptions(
           { compileMode: settings.compileMode, maxBodyChars: settings.maxBodyChars },
           activeCanvasName
-        )
-      ),
+        ),
+        ...(subCanvases ? { subCanvases } : {})
+      }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [nodes, edges, nextCid, activeCanvasName, settings.compileMode, settings.maxBodyChars]
+    [
+      nodes,
+      edges,
+      nextCid,
+      activeCanvasName,
+      settings.compileMode,
+      settings.maxBodyChars,
+      subCanvases
+    ]
   )
 
   const preview = React.useMemo((): {
@@ -97,10 +149,13 @@ export function CompilePreviewPane({
     isPlaceholder: boolean
   } => {
     const rawDoc = getCurrentRawDoc()
-    const options = toCompileOptions(
-      { compileMode: settings.compileMode, maxBodyChars: settings.maxBodyChars },
-      activeCanvasName
-    )
+    const options = {
+      ...toCompileOptions(
+        { compileMode: settings.compileMode, maxBodyChars: settings.maxBodyChars },
+        activeCanvasName
+      ),
+      ...(subCanvases ? { subCanvases } : {})
+    }
     if (scope === 'selected') {
       const selectedIds = nodes.filter((n) => n.selected).map((n) => n.id)
       if (selectedIds.length === 0) {
@@ -127,7 +182,10 @@ export function CompilePreviewPane({
           isPlaceholder: false
         }
       }
-      const diff = compileCanvasDiffToMarkdown(prevDoc, rawDoc, options)
+      const diff = compileCanvasDiffToMarkdown(prevDoc, rawDoc, {
+        ...options,
+        ...(prevSubCanvases ? { prevSubCanvases } : {})
+      })
       if (!diff.hasChanges) {
         return { markdown: t('preview.noChanges'), hint: null, isPlaceholder: true }
       }
@@ -144,9 +202,11 @@ export function CompilePreviewPane({
     getCurrentRawDoc,
     nodes,
     prevDoc,
+    prevSubCanvases,
     scope,
     settings.compileMode,
     settings.maxBodyChars,
+    subCanvases,
     t
   ])
 

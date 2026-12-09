@@ -2,6 +2,14 @@
 
 All notable changes to **Workhome（工作屋）** are documented in this file.
 
+## [0.4.3] - 2026-12-10
+
+### Fixes
+- **Recursive Sub-Canvas Compilation & Cycle Handling**:
+  - Compiled Markdown (Live Preview, Feed Full/Selected/Diff, and `workhome canvas compile`) now recursively loads and expands linked `.canvas` sub-graphs under a dedicated `## Sub` section numbered sequentially (`[Sub1: name]`, `[Sub2: ...]`) instead of emitting bare filename stubs.
+  - Added automatic mutual/ancestor cycle breaking (`[-> root (cycle)]` / `[-> Sub1: name (cycle)]`), parent lineage disambiguation for nested sub-graphs (`### Sub2: detail (jin's sub)`), relative-path disambiguation on duplicate basenames, diamond deduplication, DAG heading demotion, and depth/count/workspace-escape guards.
+  - Extended Incremental Diff baselines to snapshot linked sub-canvases so edits inside a sub-canvas are detected and emitted as `### Sub1: name (diff)` even when the root canvas itself did not change.
+
 ## [0.4.2] - 2026-12-10
 
 ### Highlights

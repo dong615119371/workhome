@@ -5,6 +5,8 @@ import type {
   CanvasFileSummary,
   CompiledSnapshotItem,
   CompiledWriteResult,
+  SubCanvasBundle,
+  SubCanvasBundleEntry,
   WorkspaceInfo
 } from '@shared/types'
 import {
@@ -367,4 +369,112 @@ export function listCompiledSnapshots(workspaceFolder: string): CompiledSnapshot
   } catch {
     return []
   }
+}
+
+function canonicalCanvasKey(workspaceFolder: string, absPath: string): string {
+  const rel = path
+    .relative(path.resolve(workspaceFolder), path.resolve(absPath))
+    .replace(/\\/g, '/')
+  return process.platform === 'win32' ? rel.toLowerCase() : rel
+}
+
+function resolveLinkedCanvasTarget(
+  workspaceFolder: string,
+  fromCanvasPath: string,
+  rawRef: string
+): string | null {
+  const trimmed = rawRef.trim()
+  if (!trimmed || !trimmed.toLowerCase().endsWith('.canvas')) return null
+
+  const fromDir = path.dirname(fromCanvasPath)
+  const candidates = path.isAbsolute(trimmed)
+    ? [trimmed]
+    : [path.resolve(fromDir, trimmed), path.resolve(workspaceFolder, trimmed)]
+
+  for (const candidate of candidates) {
+    try {
+      const safe = assertInsideWorkspace(workspaceFolder, candidate)
+      if (fs.existsSync(safe) && fs.statSync(safe).isFile()) {
+        return safe
+      }
+    } catch {
+      // Blocked by workspace path guard or unreadable
+    }
+  }
+  return null
+}
+
+/**
+ * Recursively resolve and load all `.canvas` sub-graphs reachable from
+ * `rootCanvasPath` within `workspaceFolder`, enforcing workspace path guards
+ * and cycle/depth/count limits.
+ */
+export function loadSubCanvasBundle(
+  workspaceFolder: string,
+  rootCanvasPath: string,
+  rootDoc: CanvasDoc,
+  maxDepth = 3,
+  maxSubCanvases = 20
+): SubCanvasBundle {
+  const safeRoot = assertInsideWorkspace(workspaceFolder, rootCanvasPath)
+  const rootKey = canonicalCanvasKey(workspaceFolder, safeRoot)
+  const entries: Record<string, SubCanvasBundleEntry> = {}
+  const refMap: Record<string, string> = {}
+
+  const visited = new Set<string>([rootKey])
+  const queue: { key: string; filePath: string; doc: CanvasDoc; depth: number }[] = [
+    { key: rootKey, filePath: safeRoot, doc: rootDoc, depth: 0 }
+  ]
+
+  let cursor = 0
+  while (cursor < queue.length) {
+    const cur = queue[cursor++]
+    const nodes = Array.isArray(cur.doc.nodes) ? cur.doc.nodes : []
+    for (const node of nodes) {
+      if (node.type !== 'file' || typeof node.file !== 'string') continue
+      const trimmed = node.file.trim()
+      if (!trimmed || !trimmed.toLowerCase().endsWith('.canvas')) continue
+
+      const mapKey = `${cur.key}::${trimmed}`
+      if (mapKey in refMap) continue
+
+      const targetPath = resolveLinkedCanvasTarget(workspaceFolder, cur.filePath, trimmed)
+      if (!targetPath) continue
+
+      const targetKey = canonicalCanvasKey(workspaceFolder, targetPath)
+      refMap[mapKey] = targetKey
+
+      if (visited.has(targetKey)) continue
+      if (cur.depth >= maxDepth) continue
+      if (Object.keys(entries).length >= maxSubCanvases) continue
+
+      try {
+        const subDoc = readCanvasFile(targetPath, workspaceFolder)
+        const relPosix = path
+          .relative(path.resolve(workspaceFolder), path.resolve(targetPath))
+          .replace(/\\/g, '/')
+        const relName = relPosix.replace(/\.canvas$/i, '')
+        const name = path.basename(targetPath).replace(/\.canvas$/i, '')
+
+        visited.add(targetKey)
+        entries[targetKey] = {
+          key: targetKey,
+          name,
+          relName,
+          doc: subDoc
+        }
+        queue.push({
+          key: targetKey,
+          filePath: targetPath,
+          doc: subDoc,
+          depth: cur.depth + 1
+        })
+      } catch {
+        // Ignore unreadable/corrupt sub-canvas files; compiler will surface `(missing)`
+        delete refMap[mapKey]
+      }
+    }
+  }
+
+  return { rootKey, entries, refMap }
 }

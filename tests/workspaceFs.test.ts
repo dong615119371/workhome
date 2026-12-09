@@ -10,12 +10,14 @@ import {
   ensureWorkspaceReady,
   listCompiledSnapshots,
   listWorkspaceCanvases,
+  loadSubCanvasBundle,
   readCanvasFile,
   renameCanvasFile,
   sanitizeCanvasBaseName,
   saveCanvasFile,
   writeCompiledMarkdown
 } from '../src/main/fs'
+import { compileCanvasToMarkdown } from '../src/shared/compiler'
 import { withFileLockSync } from '../src/main/fs/pathGuard'
 
 describe('main/fs pathGuard & canvasFiles', () => {
@@ -338,6 +340,69 @@ describe('main/fs pathGuard & canvasFiles', () => {
     } finally {
       if (fs.existsSync(lockPath)) {
         fs.unlinkSync(lockPath)
+      }
+    }
+  })
+
+  it('loadSubCanvasBundle loads nested & cyclic sub-canvases on disk while blocking workspace escapes', () => {
+    const jinn = createCanvasInWorkspace(tmpDir, 'jinn')
+    const jin = createCanvasInWorkspace(tmpDir, 'jin')
+    const subDir = path.join(tmpDir, 'nested')
+    fs.mkdirSync(subDir, { recursive: true })
+    const detailPath = path.join(subDir, 'detail.canvas')
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'workhome-outside-sub-'))
+    const outsideCanvas = path.join(outsideDir, 'secret.canvas')
+
+    try {
+      saveCanvasFile(outsideCanvas, {
+        nodes: [{ id: 'x1', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C1', title: 'Secret' } }],
+        edges: []
+      })
+      saveCanvasFile(
+        detailPath,
+        {
+          nodes: [{ id: 'd1', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C1', title: 'Deep detail', body: 'ok' } }],
+          edges: []
+        },
+        tmpDir
+      )
+      saveCanvasFile(
+        jin.summary.fullPath,
+        {
+          nodes: [
+            { id: 'm1', type: 'file', file: 'jinn.canvas', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C1', title: 'jinn' } },
+            { id: 'm2', type: 'file', file: 'nested/detail.canvas', x: 0, y: 150, width: 200, height: 100, 'x-wb': { cid: 'C2', title: 'detail' } }
+          ],
+          edges: [{ id: 'e2', fromNode: 'm1', toNode: 'm2', label: 'uh' }]
+        },
+        tmpDir
+      )
+      const relEscape = path.relative(tmpDir, outsideCanvas)
+      const jinnDoc = {
+        nodes: [
+          { id: 'n1', type: 'file' as const, file: 'jin.canvas', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C1', title: 'jin' } },
+          { id: 'n2', type: 'file' as const, file: relEscape, x: 260, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C2', title: 'Escape' } }
+        ],
+        edges: []
+      }
+      saveCanvasFile(jinn.summary.fullPath, jinnDoc, tmpDir)
+
+      const bundle = loadSubCanvasBundle(tmpDir, jinn.summary.fullPath, jinnDoc)
+      const compiled = compileCanvasToMarkdown(jinnDoc, { canvasName: 'jinn', subCanvases: bundle })
+
+      expect(compiled.subCanvasCount).toBe(2)
+      expect(compiled.markdown).toContain('[Sub1: jin]')
+      expect(compiled.markdown).toContain('### Sub1: jin')
+      expect(compiled.markdown).toContain('[-> jinn (cycle)]')
+      expect(compiled.markdown).toContain('[Sub2: detail]')
+      expect(compiled.markdown).toContain("### Sub2: detail (jin's sub)")
+      expect(compiled.markdown).toContain('- [C1] Deep detail: ok')
+      // Workspace escape must NOT be loaded or leaked
+      expect(compiled.markdown).not.toContain('Secret')
+      expect(compiled.markdown).toContain('(missing)')
+    } finally {
+      if (fs.existsSync(outsideDir)) {
+        fs.rmSync(outsideDir, { recursive: true, force: true })
       }
     }
   })

@@ -8,6 +8,7 @@ import type {
   CardColorPreset,
   EdgeColorPreset,
   EdgeStrokePattern,
+  SubCanvasBundle,
   ThemeMode,
   UpdateCheckResult,
   UpdateDownloadProgressEvent,
@@ -95,6 +96,7 @@ export interface WorkspaceSlice {
   saveState: 'saved' | 'saving' | 'dirty'
   canvasBreadcrumbs: { path: string; name: string }[]
   lastFedDocByCanvas: Record<string, CanvasDoc>
+  lastFedSubCanvasesByCanvas: Record<string, SubCanvasBundle>
 
   initWorkspace: () => Promise<void>
   selectWorkspaceFolder: () => Promise<void>
@@ -125,7 +127,12 @@ export interface WorkspaceSlice {
     canvasName?: string
   ) => void
   unlinkSubCanvasFromCard: (nodeId: string) => void
-  recordFedDoc: (canvasPath: string, doc: CanvasDoc, terminalTabId?: string | null) => void
+  recordFedDoc: (
+    canvasPath: string,
+    doc: CanvasDoc,
+    terminalTabId?: string | null,
+    subCanvases?: SubCanvasBundle
+  ) => void
   clearFedDoc: (canvasPath: string, terminalTabId?: string | null) => void
   clearFedDocsForTerminal: (terminalTabId: string) => void
   createCanvas: (name: string) => Promise<void>
