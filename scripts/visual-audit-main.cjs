@@ -384,7 +384,7 @@ async function main() {
       preload: path.join(__dirname, 'visual-audit-preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
       backgroundThrottling: false,
       partition: 'visual-audit',
       spellcheck: false
@@ -396,19 +396,24 @@ async function main() {
 
   const consoleErrors = []
   win.webContents.on('console-message', (...args) => {
-    // Electron < 37: (event, level, message, line, sourceId)
-    // Electron >= 37: (event) with event.level / event.message
+    // Electron < 35: (event, level: number, message, line, sourceId)
+    // Electron >= 35: (event) with event.level: 'debug'|'info'|'warning'|'error', event.message
     const first = args[0]
-    let level = 0
+    let isError = false
     let message = ''
     if (first && typeof first === 'object' && typeof first.message === 'string') {
-      level = typeof first.level === 'number' ? first.level : 0
       message = first.message
+      if (typeof first.level === 'string') {
+        isError = first.level === 'error'
+      } else if (typeof first.level === 'number') {
+        isError = first.level >= 3
+      }
     } else {
-      level = typeof args[1] === 'number' ? args[1] : 0
+      const level = typeof args[1] === 'number' ? args[1] : 0
+      isError = level >= 3
       message = String(args[2] || '')
     }
-    if (level >= 2) {
+    if (isError) {
       consoleErrors.push(message)
       console.error(`[renderer:error] ${message}`)
     }
@@ -486,7 +491,7 @@ async function main() {
           const el = document.querySelector('.react-flow__node[data-id="node-a0"]');
           if (!el) return;
           const r = el.getBoundingClientRect();
-          const opts = { bubbles: true, cancelable: true, clientX: r.left + 36, clientY: r.top + 14, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1 };
+          const opts = { view: window, bubbles: true, cancelable: true, clientX: r.left + 36, clientY: r.top + 14, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1 };
           el.dispatchEvent(new PointerEvent('pointerdown', opts));
           el.dispatchEvent(new PointerEvent('pointerup', { ...opts, buttons: 0 }));
           el.dispatchEvent(new MouseEvent('mousedown', opts));
@@ -501,6 +506,44 @@ async function main() {
       )
     }
     log(`card A0 selected: ${selected}`)
+    if (!selected) {
+      throw new Error('Geometry gate failed: card A0 could not be selected')
+    }
+    const handleCheck = await evaluate(
+      win,
+      `(() => {
+        const node = document.querySelector('.react-flow__node[data-id="node-a0"]');
+        if (!node) return { ok: false, reason: 'node-a0 missing' };
+        const nr = node.getBoundingClientRect();
+        const handles = Array.from(node.querySelectorAll('.react-flow__resize-control.handle'));
+        if (handles.length < 4) return { ok: false, reason: 'expected 4 corner handles, got ' + handles.length };
+        const corners = [
+          { sel: '.top.left', x: nr.left, y: nr.top },
+          { sel: '.top.right', x: nr.right, y: nr.top },
+          { sel: '.bottom.left', x: nr.left, y: nr.bottom },
+          { sel: '.bottom.right', x: nr.right, y: nr.bottom }
+        ];
+        const drifts = [];
+        for (const c of corners) {
+          const h = node.querySelector('.react-flow__resize-control.handle' + c.sel);
+          if (!h) return { ok: false, reason: 'missing handle ' + c.sel };
+          const hr = h.getBoundingClientRect();
+          const cx = hr.left + hr.width / 2;
+          const cy = hr.top + hr.height / 2;
+          const dx = Math.abs(cx - c.x);
+          const dy = Math.abs(cy - c.y);
+          drifts.push({ sel: c.sel, dx: Number(dx.toFixed(2)), dy: Number(dy.toFixed(2)) });
+          if (dx > 2.5 || dy > 2.5) {
+            return { ok: false, reason: 'handle ' + c.sel + ' drifted by (' + dx.toFixed(2) + ', ' + dy.toFixed(2) + ')px', drifts };
+          }
+        }
+        return { ok: true, drifts };
+      })()`
+    )
+    if (!handleCheck || !handleCheck.ok) {
+      throw new Error(`Resize handle geometry gate failed: ${JSON.stringify(handleCheck)}`)
+    }
+    log(`resize handles aligned: ${JSON.stringify(handleCheck.drifts)}`)
     results.push(await capturePng(win, '01-canvas-selected-paper.png'))
 
     // 02 — Graphite theme, selected-card corners.
@@ -599,14 +642,19 @@ async function main() {
     await new Promise((resolve) => server.close(resolve))
   }
 
-  return results
+  return { results, consoleErrors }
 }
 
 let exitCode = 1
 app.whenReady().then(async () => {
   try {
-    const results = await main()
-    exitCode = results.length === 6 ? 0 : 1
+    const { results, consoleErrors } = await main()
+    if (consoleErrors.length > 0) {
+      console.error(`[visual-audit] FAILED: ${consoleErrors.length} renderer console error(s)`)
+      exitCode = 1
+    } else {
+      exitCode = results.length === 6 ? 0 : 1
+    }
   } catch (err) {
     console.error(`[visual-audit] FAILED: ${err && err.stack ? err.stack : err}`)
     exitCode = 1

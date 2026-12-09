@@ -50,7 +50,7 @@ export interface LocalizedTabTitle {
 
 export type RightTab =
   | ({ id: string; type: 'newtab'; title: string } & LocalizedTabTitle)
-  | ({ id: string; type: 'terminal'; title: string } & LocalizedTabTitle)
+  | ({ id: string; type: 'terminal'; title: string; customTitle?: boolean } & LocalizedTabTitle)
   | ({ id: string; type: 'files'; title: string } & LocalizedTabTitle)
   | ({
       id: string
@@ -107,9 +107,27 @@ export interface WorkspaceSlice {
   ) => Promise<void>
   openLinkedCanvas: (fileRef: string) => Promise<void>
   navigateBreadcrumb: (index: number) => Promise<void>
-  createSubCanvasLinkCard: (x: number, y: number, name: string) => Promise<void>
-  recordFedDoc: (canvasPath: string, doc: CanvasDoc) => void
-  clearFedDoc: (canvasPath: string) => void
+  createSubCanvasLinkCard: (
+    x: number,
+    y: number,
+    name: string,
+    opts?: { attachToNodeId?: string }
+  ) => Promise<void>
+  insertSubCanvasLinkCard: (
+    x: number,
+    y: number,
+    canvasFileName: string,
+    canvasName: string
+  ) => void
+  linkExistingCanvasToCard: (
+    nodeId: string,
+    canvasFileName: string,
+    canvasName?: string
+  ) => void
+  unlinkSubCanvasFromCard: (nodeId: string) => void
+  recordFedDoc: (canvasPath: string, doc: CanvasDoc, terminalTabId?: string | null) => void
+  clearFedDoc: (canvasPath: string, terminalTabId?: string | null) => void
+  clearFedDocsForTerminal: (terminalTabId: string) => void
   createCanvas: (name: string) => Promise<void>
   renameCanvas: (filePath: string, newName: string) => Promise<void>
   duplicateCanvas: (filePath: string) => Promise<void>
@@ -166,8 +184,11 @@ export interface DockSlice {
   rightTabs: RightTab[]
   activeRightTabId: string
   lastActiveTerminalTabId: string | null
+  feedTargetTerminalTabId: string | null
 
   setActiveRightTab: (tabId: string) => void
+  setFeedTargetTerminalTabId: (tabId: string | null) => void
+  renameRightTab: (tabId: string, newTitle: string) => void
   openNewRightTab: () => void
   openRightFeatureTab: (
     kind: 'terminal' | 'files' | 'browser' | 'compile' | 'review',
@@ -194,6 +215,10 @@ export interface DockSlice {
 
 export type SettingsTabId = 'canvas' | 'files' | 'terminal' | 'compile' | 'about'
 
+export type SubCanvasDialogTarget =
+  | { mode: 'create-at'; x: number; y: number }
+  | { mode: 'attach-card'; nodeId: string }
+
 export interface UiSettingsSlice {
   theme: ThemeMode
   settings: WorkbenchSettings
@@ -204,6 +229,7 @@ export interface UiSettingsSlice {
   commandPaletteOpen: boolean
   settingsOpen: boolean
   settingsTab: SettingsTabId
+  subCanvasDialogTarget: SubCanvasDialogTarget | null
   lastToast: string | null
   appMeta: AppMetaInfo | null
   updateCheck: UpdateCheckResult | null
@@ -222,6 +248,7 @@ export interface UiSettingsSlice {
   setCommandPaletteOpen: (open: boolean) => void
   setSettingsOpen: (open: boolean, tab?: SettingsTabId) => void
   setSettingsTab: (tab: SettingsTabId) => void
+  setSubCanvasDialogTarget: (target: SubCanvasDialogTarget | null) => void
   showToast: (msg: string) => void
   loadAppMeta: () => Promise<void>
   checkForUpdates: () => Promise<void>

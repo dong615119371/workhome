@@ -11,6 +11,52 @@ export function normalizePathKey(p: string | null | undefined): string {
   return p.replace(/\//g, '\\').toLowerCase()
 }
 
+/**
+ * Composite diff-baseline key scoped per `(canvasPath, terminalTabId)` so
+ * feeding Agent A never hides pending canvas diffs from Agent B.
+ */
+export function makeFedBaselineKey(
+  canvasPath: string | null | undefined,
+  terminalTabId?: string | null
+): string {
+  const pathKey = normalizePathKey(canvasPath)
+  if (!pathKey) return ''
+  const termKey = terminalTabId?.trim() || 'default'
+  return `${pathKey}::${termKey}`
+}
+
+/**
+ * Format an absolute path for terminal prompt injection: wrap in double quotes
+ * only when it contains whitespace so CLI Agents never split the path argument.
+ */
+export function formatPathForPrompt(filePath: string): string {
+  return /\s/.test(filePath) ? `"${filePath}"` : filePath
+}
+
+/**
+ * Resolve which open terminal tab should receive the next feed:
+ * explicit target > active terminal tab > last active terminal tab > first terminal tab.
+ */
+export function resolveEffectiveFeedTerminalId(state: {
+  rightTabs: { id: string; type: string }[]
+  activeRightTabId: string
+  lastActiveTerminalTabId: string | null
+  feedTargetTerminalTabId: string | null
+}): string | null {
+  const termIds = state.rightTabs.filter((t) => t.type === 'terminal').map((t) => t.id)
+  if (termIds.length === 0) return null
+  if (state.feedTargetTerminalTabId && termIds.includes(state.feedTargetTerminalTabId)) {
+    return state.feedTargetTerminalTabId
+  }
+  if (termIds.includes(state.activeRightTabId)) {
+    return state.activeRightTabId
+  }
+  if (state.lastActiveTerminalTabId && termIds.includes(state.lastActiveTerminalTabId)) {
+    return state.lastActiveTerminalTabId
+  }
+  return termIds[0]
+}
+
 export interface CompileOptions {
   canvasName: string
   mode: CompileMode

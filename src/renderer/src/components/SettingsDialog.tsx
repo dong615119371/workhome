@@ -594,7 +594,7 @@ export function SettingsDialog(): React.JSX.Element {
                   <SettingGroup title={t('settings.group.about')}>
                     <SettingRow
                       label={t('settings.about.version', {
-                        version: appMeta?.version ?? '0.4.1'
+                        version: appMeta?.version ?? '0.4.2'
                       })}
                       desc={t('settings.about.source', {
                         repo: appMeta?.repoSlug ?? 'dong615119371/workhome',
@@ -647,10 +647,11 @@ export function SettingsDialog(): React.JSX.Element {
                           </p>
                         )}
 
-                        {updateCheck.status === 'no-release' && (
+                        {(updateCheck.status === 'no-release' ||
+                          updateCheck.status === 'error') && (
                           <div>
                             <Button
-                              variant="ghost"
+                              variant="outline"
                               size="xs"
                               onClick={() =>
                                 void window.workbench.openExternalUrl(

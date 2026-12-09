@@ -271,8 +271,14 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
       try {
         const addon = new WebglAddon()
         addon.onContextLoss(() => {
-          addon.dispose()
-          webglRef.current = null
+          try {
+            addon.dispose()
+          } catch {
+            // ignore
+          }
+          if (webglRef.current === addon) {
+            webglRef.current = null
+          }
         })
         term.loadAddon(addon)
         webglRef.current = addon
@@ -299,7 +305,7 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
         customGlyphs: true,
         rescaleOverlappingGlyphs: true,
         minimumContrastRatio: 1,
-        scrollback: 6000,
+        scrollback: 3000,
         theme: s.theme === 'paper' ? TERMINAL_THEME_PAPER : TERMINAL_THEME_GRAPHITE
       })
 
@@ -312,7 +318,6 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
       term.unicode.activeVersion = '11'
 
       term.open(host)
-      attachWebgl(term, s.settings.terminalUseWebgl)
       if (host.clientWidth >= 40 && host.clientHeight >= 40) {
         try {
           fitAddon.fit()
@@ -415,7 +420,7 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
         termRef.current = null
         fitRef.current = null
       }
-    }, [attachWebgl, safeFit])
+    }, [safeFit])
 
     // Re-fit when this terminal tab becomes visible again
     React.useEffect(() => {
@@ -444,13 +449,14 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
       safeFit
     ])
 
-    // Live-toggle WebGL renderer
+    // Live-toggle WebGL renderer and release GPU contexts while this tab is hidden
     React.useEffect(() => {
       const term = termRef.current
       if (!term) return
-      attachWebgl(term, settings.terminalUseWebgl)
-      safeFit()
-    }, [settings.terminalUseWebgl, attachWebgl, safeFit])
+      const shouldEnable = visible && settings.terminalUseWebgl
+      attachWebgl(term, shouldEnable)
+      if (visible) safeFit()
+    }, [visible, settings.terminalUseWebgl, attachWebgl, safeFit])
 
     // Boot / rebind terminal cwd or shell
     React.useEffect(() => {

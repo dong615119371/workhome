@@ -71,11 +71,11 @@ describe('getLocalizedInjectionTemplates', () => {
     const templates = getLocalizedInjectionTemplates('en')
     expect(templates.map((tpl) => tpl.id)).toEqual(['generic', 'at-ref', 'path-only'])
     expect(templates[0].template).toBe(
-      'Please read {rel} first and proceed using its structure and relations. To create a new canvas, propose side-by-side cards, or annotate on the board, run workhome guide first.'
+      'Please read {abs} first and proceed using its structure and relations. To create a new canvas, propose side-by-side cards, or annotate on the board, run workhome guide first.'
     )
     expect(templates[1].template).toBe(
       '@{rel} Please continue based on this canvas structure and constraints.'
     )
-    expect(templates[2].template).toBe('{rel}')
+    expect(templates[2].template).toBe('{abs}')
   })
 })

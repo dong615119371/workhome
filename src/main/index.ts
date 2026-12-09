@@ -114,7 +114,7 @@ function createWindow(): void {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
       webviewTag: true
     }
   })
@@ -243,7 +243,9 @@ function registerIpc(): void {
   ipcMain.handle('workspace:renameCanvas', (_e, oldPath: string, newName: string) => {
     const folder = requireActiveWorkspace()
     workspaceWatcher?.markInternalWrite(oldPath)
-    const updated = renameCanvasFile(oldPath, newName, folder)
+    const updated = renameCanvasFile(oldPath, newName, folder, (modifiedPath) => {
+      workspaceWatcher?.markInternalWrite(modifiedPath)
+    })
     workspaceWatcher?.markInternalWrite(updated.fullPath)
     return updated
   })

@@ -16,6 +16,7 @@ import {
   saveCanvasFile,
   writeCompiledMarkdown
 } from '../src/main/fs'
+import { withFileLockSync } from '../src/main/fs/pathGuard'
 
 describe('main/fs pathGuard & canvasFiles', () => {
   let tmpDir = ''
@@ -162,5 +163,182 @@ describe('main/fs pathGuard & canvasFiles', () => {
       '# A v2\n'
     )
     expect(listCompiledSnapshots(tmpDir)).toHaveLength(3)
+  })
+
+  it('assertInsideWorkspace rejects a real directory junction pointing outside the workspace', () => {
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'workhome-outside-test-'))
+    const outsideFile = path.join(outsideDir, 'secret.txt')
+    fs.writeFileSync(outsideFile, 'secret', 'utf8')
+    const junctionPath = path.join(tmpDir, 'linked-outside')
+
+    fs.symlinkSync(outsideDir, junctionPath, 'junction')
+    try {
+      expect(() => assertInsideWorkspace(tmpDir, junctionPath)).toThrow(
+        'Path escapes the current workspace'
+      )
+      expect(() => assertInsideWorkspace(tmpDir, path.join(junctionPath, 'secret.txt'))).toThrow(
+        'Path escapes the current workspace'
+      )
+      expect(() =>
+        assertInsideWorkspace(tmpDir, path.join(junctionPath, 'nested', 'new.canvas'))
+      ).toThrow('Path escapes the current workspace')
+    } finally {
+      if (fs.existsSync(junctionPath)) {
+        fs.unlinkSync(junctionPath)
+      }
+      if (fs.existsSync(outsideDir)) {
+        fs.rmSync(outsideDir, { recursive: true, force: true })
+      }
+    }
+  })
+
+  it('atomicWriteFileSync cleans up temporary files when rename fails', () => {
+    const existingDir = path.join(tmpDir, 'occupied-dir')
+    fs.mkdirSync(existingDir)
+
+    expect(() => atomicWriteFileSync(existingDir, 'cannot overwrite directory')).toThrow()
+
+    const entries = fs.readdirSync(tmpDir)
+    expect(entries).toEqual(['occupied-dir'])
+  })
+
+  it('writeCompiledMarkdown handles canvas named "latest" without duplicate mirror errors', () => {
+    const res = writeCompiledMarkdown(tmpDir, 'latest', '# Latest\r\n\r\nContent\r\n')
+    expect(res.latestRelPath).toBe('.workbench/out/latest.md')
+    expect(res.mirrorLatestRelPath).toBe('.workbench/out/latest.md')
+    expect(path.resolve(res.latestPath).toLowerCase()).toBe(
+      path.resolve(res.mirrorLatestPath!).toLowerCase()
+    )
+    expect(fs.readFileSync(res.latestPath, 'utf8')).toBe('# Latest\n\nContent\n')
+    expect(fs.existsSync(res.snapshotPath)).toBe(true)
+
+    const outEntries = fs.readdirSync(path.join(tmpDir, '.workbench', 'out')).sort()
+    expect(outEntries).toEqual(['history', 'latest.md'])
+  })
+
+  it('renameCanvasFile rewrites file node references in sibling canvases without touching unrelated cards', () => {
+    const targetCanvas = createCanvasInWorkspace(tmpDir, '旧方案')
+    const siblingCanvas = createCanvasInWorkspace(tmpDir, '总览')
+    const untouchedCanvas = createCanvasInWorkspace(tmpDir, '无关画布')
+
+    const siblingDoc = {
+      nodes: [
+        {
+          id: 'f1',
+          type: 'file' as const,
+          file: '旧方案.canvas',
+          x: 0,
+          y: 0,
+          width: 240,
+          height: 120
+        },
+        {
+          id: 'f2',
+          type: 'file' as const,
+          file: './旧方案.canvas',
+          x: 260,
+          y: 0,
+          width: 240,
+          height: 120
+        },
+        {
+          id: 'f3',
+          type: 'file' as const,
+          file: 'sub/旧方案.canvas',
+          x: 520,
+          y: 0,
+          width: 240,
+          height: 120
+        },
+        {
+          id: 'f4',
+          type: 'file' as const,
+          file: '其他.canvas',
+          x: 0,
+          y: 160,
+          width: 240,
+          height: 120
+        },
+        {
+          id: 't1',
+          type: 'text' as const,
+          text: '# 旧方案.canvas',
+          x: 260,
+          y: 160,
+          width: 240,
+          height: 120
+        }
+      ],
+      edges: []
+    }
+    saveCanvasFile(siblingCanvas.summary.fullPath, siblingDoc, tmpDir)
+    const untouchedBefore = fs.readFileSync(untouchedCanvas.summary.fullPath, 'utf8')
+
+    const renamed = renameCanvasFile(targetCanvas.summary.fullPath, '新方案', tmpDir)
+    expect(renamed.fileName).toBe('新方案.canvas')
+
+    const updatedSibling = readCanvasFile(siblingCanvas.summary.fullPath, tmpDir)
+    expect(updatedSibling.nodes.find((n) => n.id === 'f1')?.file).toBe('新方案.canvas')
+    expect(updatedSibling.nodes.find((n) => n.id === 'f2')?.file).toBe('./新方案.canvas')
+    // Unrelated subdirectory canvas with the same basename must NOT be corrupted
+    expect(updatedSibling.nodes.find((n) => n.id === 'f3')?.file).toBe('sub/旧方案.canvas')
+    expect(updatedSibling.nodes.find((n) => n.id === 'f4')?.file).toBe('其他.canvas')
+    expect(updatedSibling.nodes.find((n) => n.id === 't1')?.text).toBe('# 旧方案.canvas')
+    expect(fs.readFileSync(untouchedCanvas.summary.fullPath, 'utf8')).toBe(untouchedBefore)
+
+    // Renaming a canvas inside sub/ SHOULD update the sub/ reference while preserving its prefix
+    const subDir = path.join(tmpDir, 'sub')
+    const subCanvas = createCanvasInWorkspace(subDir, '旧方案')
+    const renamedSub = renameCanvasFile(subCanvas.summary.fullPath, '子新方案', tmpDir)
+    expect(renamedSub.fileName).toBe('子新方案.canvas')
+    const afterSubRename = readCanvasFile(siblingCanvas.summary.fullPath, tmpDir)
+    expect(afterSubRename.nodes.find((n) => n.id === 'f3')?.file).toBe('sub/子新方案.canvas')
+    expect(afterSubRename.nodes.find((n) => n.id === 'f1')?.file).toBe('新方案.canvas')
+  })
+
+  it('withFileLockSync cleans up lock on success and error, recovers from stale lock, and times out on fresh lock', () => {
+    const target = path.join(tmpDir, 'locked.canvas')
+    const lockPath = `${target}.wb.lock`
+    fs.writeFileSync(target, '{}', 'utf8')
+
+    // Normal execution creates lock during callback and removes it afterward
+    const result = withFileLockSync(target, () => {
+      expect(fs.existsSync(lockPath)).toBe(true)
+      return 42
+    })
+    expect(result).toBe(42)
+    expect(fs.existsSync(lockPath)).toBe(false)
+
+    // Thrown error still cleans up lock file
+    expect(() =>
+      withFileLockSync(target, () => {
+        expect(fs.existsSync(lockPath)).toBe(true)
+        throw new Error('simulated failure')
+      })
+    ).toThrow('simulated failure')
+    expect(fs.existsSync(lockPath)).toBe(false)
+
+    // Stale lock file is automatically reclaimed
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: 999999, timestamp: Date.now() - 20_000 }))
+    const staleDate = new Date(Date.now() - 20_000)
+    fs.utimesSync(lockPath, staleDate, staleDate)
+    const recovered = withFileLockSync(target, () => 'recovered', {
+      staleMs: 5_000,
+      timeoutMs: 500
+    })
+    expect(recovered).toBe('recovered')
+    expect(fs.existsSync(lockPath)).toBe(false)
+
+    // Fresh lock triggers timeout error
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, timestamp: Date.now() }))
+    try {
+      expect(() =>
+        withFileLockSync(target, () => 'should not run', { staleMs: 10_000, timeoutMs: 80 })
+      ).toThrow(/Timed out/i)
+    } finally {
+      if (fs.existsSync(lockPath)) {
+        fs.unlinkSync(lockPath)
+      }
+    }
   })
 })

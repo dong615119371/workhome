@@ -96,7 +96,7 @@ function normalizeDoc(doc: CanvasDoc): {
       id: n.id,
       cid,
       title: fallbackTitle,
-      body: body.trim(),
+      body: body.replace(/\r\n?/g, '\n').trim(),
       tag: n['x-wb']?.tag?.trim() || undefined,
       linkedCanvasFile
     }
@@ -146,22 +146,98 @@ function truncateBody(body: string, maxChars: number): string {
   return `${body.slice(0, maxChars).trimEnd()}… (truncated ${omitted} chars)`
 }
 
+const INLINE_BODY_MAX_CHARS = 140
+
 /**
- * Wrap every line of a (possibly multi-line) card body in a Markdown blockquote
- * so user-authored `- `, `# `, `(xxx)` markers can never break the outer outline
- * indentation or the card heading hierarchy. Empty lines become a bare `>`.
+ * Strip `]` and replace CR/LF with spaces so linked file paths can never
+ * break out of the `[Sub-canvas: ...]` marker or inject extra Markdown lines.
  */
-function quoteMultiline(text: string, indent = ''): string[] {
-  const marker = `${indent}>`
-  return text.split('\n').map((line) => (line.trim() === '' ? marker : `${marker} ${line}`))
+function sanitizeSubCanvasFile(raw: string): string {
+  return raw
+    .replace(/\r\n?|\n/g, ' ')
+    .replace(/\]/g, '')
+    .trim()
 }
 
 /**
  * Explicit English marker so agents can tell a card is a link to a sub-canvas
- * file instead of plain user text. Emitted as its own blockquote line.
+ * file instead of plain user text.
  */
 function subCanvasLine(node: NormalizedNode, indent = ''): string[] {
-  return node.linkedCanvasFile ? [`${indent}> [Sub-canvas: ${node.linkedCanvasFile}]`] : []
+  if (!node.linkedCanvasFile) return []
+  const sanitized = sanitizeSubCanvasFile(node.linkedCanvasFile)
+  return sanitized ? [`${indent}[Sub-canvas: ${sanitized}]`] : []
+}
+
+/**
+ * True when the truncated card body is a short single-line plain continuation
+ * that reads naturally inline right after the card title in bullet lists.
+ */
+function isInlinePlainBody(body: string): boolean {
+  if (!body || body.includes('\n') || body.length > INLINE_BODY_MAX_CHARS) return false
+  if (/^(?:#|[-*+]\s|>|```|~~~|\d+\.\s)/.test(body)) return false
+  return true
+}
+
+function joinInlineTitleAndBody(title: string, body: string): string {
+  const trimmedTitle = title.trimEnd()
+  const sep = /[:：]$/.test(trimmedTitle) ? ' ' : ': '
+  return `${trimmedTitle}${sep}${body}`
+}
+
+/**
+ * Render a card body with minimal structural guarding so plain prose reads
+ * naturally without blanket `> ` prefixes:
+ * - Keeps fenced code blocks (``` / ~~~) intact and auto-closes unclosed fences.
+ * - Outside fences, only guards lines that could spoof outer structure:
+ *   - `section` mode (DAG & Diff cards): ATX headings (`#`) and incident edge lines (`← ` / `→ `).
+ *   - `bullet` mode (Tree & Unconnected): ATX headings (`#`), list markers (`- `, `* `, `+ `), and blockquotes (`>`).
+ */
+function formatBodyLines(
+  text: string,
+  mode: 'section' | 'bullet',
+  indent = ''
+): string[] {
+  const guardPattern = mode === 'section' ? /^(?:#|← |→ )/ : /^(?:#|[-*+]\s|>)/
+  const out: string[] = []
+  let fenceChar: '`' | '~' | null = null
+  let fenceLen = 0
+
+  for (const rawLine of text.replace(/\r\n?/g, '\n').split('\n')) {
+    if (fenceChar) {
+      out.push(rawLine === '' ? '' : `${indent}${rawLine}`)
+      const closeMatch = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(rawLine)
+      if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+        fenceChar = null
+        fenceLen = 0
+      }
+      continue
+    }
+
+    const openBacktick = /^ {0,3}(`{3,})[^`]*$/.exec(rawLine)
+    const openTilde = openBacktick ? null : /^ {0,3}(~{3,}).*$/.exec(rawLine)
+    const openMatch = openBacktick ?? openTilde
+    if (openMatch) {
+      fenceChar = openMatch[1][0] as '`' | '~'
+      fenceLen = openMatch[1].length
+      out.push(`${indent}${rawLine}`)
+      continue
+    }
+
+    if (rawLine.trim() === '') {
+      out.push('')
+    } else if (guardPattern.test(rawLine.trimStart())) {
+      out.push(`${indent}> ${rawLine}`)
+    } else {
+      out.push(`${indent}${rawLine}`)
+    }
+  }
+
+  if (fenceChar) {
+    out.push(`${indent}${fenceChar.repeat(fenceLen)}`)
+  }
+
+  return out
 }
 
 function escapeMermaidLabel(raw: string): string {
@@ -354,11 +430,20 @@ function renderPureTreeComponent(
     const indent = '  '.repeat(depth)
     const relPrefix = incomingLabel ? `(${incomingLabel}) ` : ''
     const tagSuffix = node.tag ? ` #${node.tag}` : ''
-    lines.push(`${indent}- ${relPrefix}[${node.cid}] ${node.title}${tagSuffix}`)
-    lines.push(...subCanvasLine(node, `${indent}  `))
-    if (node.body) {
-      lines.push(...quoteMultiline(truncateBody(node.body, maxBodyChars), `${indent}  `))
+    const truncatedBody = node.body ? truncateBody(node.body, maxBodyChars) : ''
+
+    if (truncatedBody && isInlinePlainBody(truncatedBody)) {
+      lines.push(
+        `${indent}- ${relPrefix}[${node.cid}] ${joinInlineTitleAndBody(node.title, truncatedBody)}${tagSuffix}`
+      )
+    } else {
+      lines.push(`${indent}- ${relPrefix}[${node.cid}] ${node.title}${tagSuffix}`)
+      if (truncatedBody) {
+        lines.push(...formatBodyLines(truncatedBody, 'bullet', `${indent}  `))
+      }
     }
+    lines.push(...subCanvasLine(node, `${indent}  `))
+
     for (const edge of outEdges.get(nodeId) ?? []) {
       walk(edge.to, depth + 1, edge.label)
     }
@@ -462,7 +547,12 @@ function renderDagCardSections(
       const tagSuffix = node.tag ? ` #${node.tag}` : ''
       const cardLines: string[] = [`${headingPrefix} [${node.cid}] ${node.title}${tagSuffix}`]
 
-      // Incident edge encoding (Talk like a Graph): localize immediate 1-hop neighborhood next to the card
+      if (node.body) {
+        cardLines.push(...formatBodyLines(truncateBody(node.body, maxBodyChars), 'section'))
+      }
+      cardLines.push(...subCanvasLine(node))
+
+      // Incident edge encoding (Talk like a Graph): localize immediate 1-hop neighborhood after body
       const inEdges = incoming.get(node.id) ?? []
       const outEdges = outgoing.get(node.id) ?? []
       const parts: string[] = []
@@ -480,11 +570,6 @@ function renderDagCardSections(
       }
       if (parts.length > 0) {
         cardLines.push(parts.join(' | '))
-      }
-
-      cardLines.push(...subCanvasLine(node))
-      if (node.body) {
-        cardLines.push(...quoteMultiline(truncateBody(node.body, maxBodyChars)))
       }
 
       compLines.push(cardLines.join('\n'))
@@ -596,11 +681,16 @@ export function compileCanvasToMarkdown(
     const isoLines: string[] = []
     for (const node of isolatedNodes) {
       const tag = node.tag ? ` #${node.tag}` : ''
-      isoLines.push(`- [${node.cid}] ${node.title}${tag}`)
-      isoLines.push(...subCanvasLine(node))
-      if (node.body) {
-        isoLines.push(...quoteMultiline(truncateBody(node.body, maxBodyChars)))
+      const truncatedBody = node.body ? truncateBody(node.body, maxBodyChars) : ''
+      if (truncatedBody && isInlinePlainBody(truncatedBody)) {
+        isoLines.push(`- [${node.cid}] ${joinInlineTitleAndBody(node.title, truncatedBody)}${tag}`)
+      } else {
+        isoLines.push(`- [${node.cid}] ${node.title}${tag}`)
+        if (truncatedBody) {
+          isoLines.push(...formatBodyLines(truncatedBody, 'bullet', '  '))
+        }
       }
+      isoLines.push(...subCanvasLine(node, '  '))
     }
     sections.push(`## Unconnected\n${isoLines.join('\n')}`)
   }
@@ -632,6 +722,11 @@ function renderDiffCard(
 ): string {
   const lines: string[] = [`### [${node.cid}] ${node.title}${node.tag ? ` #${node.tag}` : ''}`]
 
+  if (node.body) {
+    lines.push(...formatBodyLines(truncateBody(node.body, maxBodyChars), 'section'))
+  }
+  lines.push(...subCanvasLine(node))
+
   const incoming = edges.filter((e) => e.to === node.id)
   const outgoing = edges.filter((e) => e.from === node.id)
   const parts: string[] = []
@@ -646,11 +741,6 @@ function renderDiffCard(
     )
   }
   if (parts.length > 0) lines.push(parts.join(' | '))
-
-  lines.push(...subCanvasLine(node))
-  if (node.body) {
-    lines.push(...quoteMultiline(truncateBody(node.body, maxBodyChars)))
-  }
 
   return lines.join('\n')
 }

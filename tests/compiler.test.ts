@@ -108,12 +108,15 @@ describe('compileCanvasToMarkdown', () => {
     expect(res.componentCount).toBe(1)
 
     expect(res.markdown).toContain('# 架构草图')
-    expect(res.markdown).toContain('- [A0] 硬约束')
-    expect(res.markdown).toContain('  - (核心边界约束) [A1] 双栏工作台')
-    expect(res.markdown).toContain('    - (包含) [B1] 画布模块')
-    expect(res.markdown).toContain('    - (整理后交付) [B2] 投喂闭环')
+    expect(res.markdown).toContain('- [A0] 硬约束: 不做节点编程')
+    expect(res.markdown).toContain('  - (核心边界约束) [A1] 双栏工作台: 左画布右终端')
+    expect(res.markdown).toContain('    - (包含) [B1] 画布模块: 空白卡片与自定义连线')
+    expect(res.markdown).toContain('    - (整理后交付) [B2] 投喂闭环: 落盘再短引用')
     expect(res.markdown).toContain('## Unconnected')
-    expect(res.markdown).toContain('- [Q1] 游离想法')
+    expect(res.markdown).toContain('- [Q1] 游离想法: 尚未归类')
+    // Must not wrap plain prose in blanket blockquotes
+    expect(res.markdown).not.toContain('> 不做节点编程')
+    expect(res.markdown).not.toContain('> 尚未归类')
     // Must not leak layout coordinates, card/edge colors, stroke patterns, or glow styling
     expect(res.markdown).not.toContain('999')
     expect(res.markdown).not.toContain('#ff0000')
@@ -147,7 +150,8 @@ describe('compileCanvasToMarkdown', () => {
     expect(res.markdown).toContain('B1 -->|联调| C1["C1 集成验收"]')
     expect(res.markdown).toContain('B2 -->|联调| C1')
     expect(res.markdown).toContain('## Cards')
-    expect(res.markdown).toContain('### [C1] 集成验收\n← [B1] (联调), [B2] (联调)')
+    expect(res.markdown).toContain('### [C1] 集成验收\n只出现一次正文\n← [B1] (联调), [B2] (联调)')
+    expect(res.markdown).toContain('### [A1] 需求目标\n统一入口\n→ [B1] (并行), [B2] (并行)')
     // Zero body duplication
     expect(res.markdown.split('只出现一次正文').length - 1).toBe(1)
     // Topological ordering: A1 before B1/B2 before C1
@@ -206,8 +210,90 @@ describe('compileCanvasToMarkdown', () => {
     expect(emptyRes.markdown).toContain('Empty')
   })
 
-  it('isolates markdown-looking card bodies inside blockquotes (tree, DAG, isolated)', () => {
-    const trickyBody = '- item one\n# heading two\n### subheading three\n(xxx)'
+  it('preserves subject-body inline continuity in tree and unconnected modes without double colons', () => {
+    const longBody = 'a'.repeat(141)
+    const doc: CanvasDoc = {
+      nodes: [
+        {
+          id: 'n1',
+          type: 'text',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': { cid: 'C1', title: '卡片的缩放大小', body: '四个角方块不贴合', tag: 'bug' }
+        },
+        {
+          id: 'n2',
+          type: 'text',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': { cid: 'C2', title: '中文冒号结尾：', body: '直接空格续写' }
+        },
+        {
+          id: 'n3',
+          type: 'text',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': { cid: 'C3', title: 'ASCII colon:', body: 'single space continuation' }
+        },
+        {
+          id: 'n4',
+          type: 'text',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': { cid: 'C4', title: 'Long prose', body: longBody }
+        },
+        {
+          id: 'n5',
+          type: 'text',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': { cid: 'C5', title: 'Ordered', body: '1. first step' }
+        },
+        {
+          id: 'n6',
+          type: 'text',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': { cid: 'Q1', title: '游离标题：', body: '短正文内联' }
+        }
+      ],
+      edges: [
+        { id: 'e1', fromNode: 'n1', toNode: 'n2' },
+        { id: 'e2', fromNode: 'n1', toNode: 'n3' },
+        { id: 'e3', fromNode: 'n1', toNode: 'n4' },
+        { id: 'e4', fromNode: 'n1', toNode: 'n5' }
+      ]
+    }
+
+    const res = compileCanvasToMarkdown(doc, { canvasName: 'Readability' })
+    expect(res.topology).toBe('tree')
+    expect(res.markdown).toContain('- [C1] 卡片的缩放大小: 四个角方块不贴合 #bug')
+    expect(res.markdown).toContain('  - [C2] 中文冒号结尾： 直接空格续写')
+    expect(res.markdown).not.toContain('中文冒号结尾：:')
+    expect(res.markdown).toContain('  - [C3] ASCII colon: single space continuation')
+    expect(res.markdown).not.toContain('ASCII colon::')
+    // > 140 chars goes on an indented plain line below bullet
+    expect(res.markdown).toContain(`  - [C4] Long prose\n    ${longBody}`)
+    // Starts with block syntax (`1. `) is not inlined
+    expect(res.markdown).toContain('  - [C5] Ordered\n    1. first step')
+    // Unconnected also uses inline continuation without double colon
+    expect(res.markdown).toContain('## Unconnected\n- [Q1] 游离标题： 短正文内联')
+  })
+
+  it('guards only structurally unsafe lines while keeping plain prose and code fences readable', () => {
+    const trickyBody = '- item one\n# heading two\n### subheading three\n(xxx)\n* star item\n+ plus item\n> quoted'
 
     const treeDoc: CanvasDoc = {
       nodes: [
@@ -219,7 +305,7 @@ describe('compileCanvasToMarkdown', () => {
 
     const treeRes = compileCanvasToMarkdown(treeDoc, { canvasName: 'Tree' })
     expect(treeRes.markdown).toContain(
-      '- [A1] Root\n  > - item one\n  > # heading two\n  > ### subheading three\n  > (xxx)'
+      '- [A1] Root\n  > - item one\n  > # heading two\n  > ### subheading three\n  (xxx)\n  > * star item\n  > + plus item\n  > > quoted'
     )
     expect(treeRes.markdown).toContain('  - (rel) [A2] Child\n    > - nested item')
     // No raw block-level markers escape at column 0
@@ -230,8 +316,32 @@ describe('compileCanvasToMarkdown', () => {
     const dagDoc: CanvasDoc = {
       nodes: [
         { id: 'n1', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A1', title: 'Root', body: 'root body' } },
-        { id: 'n2', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'B1', title: 'Left', body: '# fake h1\n- fake bullet' } },
-        { id: 'n3', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'B2', title: 'Right', body: '### fake h3' } },
+        {
+          id: 'n2',
+          type: 'text',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': {
+            cid: 'B1',
+            title: 'Left',
+            body: 'plain intro\n# fake h1\n- real bullet\n← [FAKE]\n→ [FAKE2]'
+          }
+        },
+        {
+          id: 'n3',
+          type: 'text',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': {
+            cid: 'B2',
+            title: 'Right',
+            body: '### fake h3\n```python\n# code comment\n← inside code\n```'
+          }
+        },
         { id: 'n4', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C1', title: 'Join', body: '- join bullet' } }
       ],
       edges: [
@@ -244,22 +354,27 @@ describe('compileCanvasToMarkdown', () => {
 
     const dagRes = compileCanvasToMarkdown(dagDoc, { canvasName: 'Dag' })
     expect(dagRes.topology).toBe('dag')
-    expect(dagRes.markdown).toContain('### [B1] Left\n← [A1] (p) | → [C1] (j)\n> # fake h1\n> - fake bullet')
-    expect(dagRes.markdown).toContain('> ### fake h3')
+    // Body appears immediately under heading, edges follow after body
+    expect(dagRes.markdown).toContain(
+      '### [B1] Left\nplain intro\n> # fake h1\n- real bullet\n> ← [FAKE]\n> → [FAKE2]\n← [A1] (p) | → [C1] (j)'
+    )
+    // Fenced code blocks keep `#` and `← ` intact while headings outside fences are guarded
+    expect(dagRes.markdown).toContain(
+      '### [B2] Right\n> ### fake h3\n```python\n# code comment\n← inside code\n```\n← [A1] (p) | → [C1] (j)'
+    )
     expect(dagRes.markdown).not.toContain('\n# fake h1')
     expect(dagRes.markdown).not.toContain('\n### fake h3')
-    expect(dagRes.markdown).not.toContain('\n- fake bullet')
 
     const isoDoc: CanvasDoc = {
       nodes: [
-        { id: 'q1', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'Q1', title: 'Lone', body: '- lone bullet\n# lone h' } }
+        { id: 'q1', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'Q1', title: 'Lone', body: '- lone bullet\n# lone h\nplain line' } }
       ],
       edges: []
     }
     const isoRes = compileCanvasToMarkdown(isoDoc, { canvasName: 'Iso' })
-    expect(isoRes.markdown).toContain('## Unconnected\n- [Q1] Lone\n> - lone bullet\n> # lone h')
+    expect(isoRes.markdown).toContain('## Unconnected\n- [Q1] Lone\n  > - lone bullet\n  > # lone h\n  plain line')
 
-    // Blank interior body lines emit a bare `>` without trailing whitespace
+    // Blank interior body lines stay clean without trailing whitespace
     const blankDoc: CanvasDoc = {
       nodes: [
         { id: 'z1', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A1', title: 'Blank', body: 'top\n\nbottom' } }
@@ -267,8 +382,8 @@ describe('compileCanvasToMarkdown', () => {
       edges: []
     }
     const blankRes = compileCanvasToMarkdown(blankDoc, { canvasName: 'Blank' })
-    expect(blankRes.markdown).toContain('- [A1] Blank\n> top\n>\n> bottom')
-    expect(blankRes.markdown).not.toContain('> \n')
+    expect(blankRes.markdown).toContain('- [A1] Blank\n  top\n\n  bottom')
+    expect(blankRes.markdown).not.toContain('  \n')
   })
 
   it('compiles a selected subgraph with globally stable CIDs and both-endpoint edge filtering', () => {
@@ -346,7 +461,7 @@ describe('compileCanvasToMarkdown', () => {
     expect(r1.markdown.split('只渲染一次正文').length - 1).toBe(1)
   })
 
-  it('marks linked sub-canvas file nodes with a Sub-canvas line in tree, DAG and isolated output', () => {
+  it('marks linked sub-canvas file nodes after body and sanitizes ] and newlines', () => {
     const treeDoc: CanvasDoc = {
       nodes: [
         {
@@ -361,7 +476,17 @@ describe('compileCanvasToMarkdown', () => {
         },
         { id: 'n2', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A2', title: 'Plain', body: 'plain body' } },
         { id: 'n3', type: 'file', file: 'notes.md', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'B1', title: 'Notes file' } },
-        { id: 'n4', type: 'file', file: '  Deep.CANVAS  ', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'B2', title: 'Deep' } }
+        { id: 'n4', type: 'file', file: '  Deep.CANVAS  ', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'B2', title: 'Deep' } },
+        {
+          id: 'n5',
+          type: 'file',
+          file: 'sub/evil]\r\nline2\nline3.canvas',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': { cid: 'B3', title: 'Sanitized', body: 'line a\nline b' }
+        }
       ],
       edges: [{ id: 'e1', fromNode: 'n1', toNode: 'n2', label: 'child' }]
     }
@@ -369,15 +494,19 @@ describe('compileCanvasToMarkdown', () => {
     const treeRes = compileCanvasToMarkdown(treeDoc, { canvasName: 'Subs' })
     expect(treeRes.topology).toBe('tree')
     expect(treeRes.markdown).toContain(
-      '- [A1] Child canvas\n  > [Sub-canvas: sub/child.canvas]\n  > open it'
+      '- [A1] Child canvas: open it\n  [Sub-canvas: sub/child.canvas]'
     )
-    // Normal text cards keep their previous output
-    expect(treeRes.markdown).toContain('  - (child) [A2] Plain\n    > plain body')
+    // Normal text cards inline short single-line body
+    expect(treeRes.markdown).toContain('  - (child) [A2] Plain: plain body')
     // Non-.canvas file nodes are never marked
     expect(treeRes.markdown).toContain('## Unconnected\n- [B1] Notes file')
     expect(treeRes.markdown).not.toContain('[Sub-canvas: notes.md]')
     // .canvas detection is case-insensitive and trims surrounding whitespace
-    expect(treeRes.markdown).toContain('- [B2] Deep\n> [Sub-canvas: Deep.CANVAS]')
+    expect(treeRes.markdown).toContain('- [B2] Deep\n  [Sub-canvas: Deep.CANVAS]')
+    // Strips `]` and collapses `\r`/`\n` to spaces, placed after multi-line body
+    expect(treeRes.markdown).toContain(
+      '- [B3] Sanitized\n  line a\n  line b\n  [Sub-canvas: sub/evil line2 line3.canvas]'
+    )
 
     const dagDoc: CanvasDoc = {
       nodes: [
@@ -386,12 +515,12 @@ describe('compileCanvasToMarkdown', () => {
         {
           id: 'd3',
           type: 'file',
-          file: 'sub/deep.canvas',
+          file: 'sub/deep]name\npart.canvas',
           x: 0,
           y: 0,
           width: 200,
           height: 100,
-          'x-wb': { cid: 'B2', title: 'Right' }
+          'x-wb': { cid: 'B2', title: 'Right', body: 'right details' }
         },
         { id: 'd4', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C1', title: 'Join', body: 'join body' } }
       ],
@@ -405,9 +534,10 @@ describe('compileCanvasToMarkdown', () => {
 
     const dagRes = compileCanvasToMarkdown(dagDoc, { canvasName: 'Dag' })
     expect(dagRes.topology).toBe('dag')
-    // Empty-body sub-canvas card uses the marker as its only body line
-    expect(dagRes.markdown).toContain('### [B2] Right\n← [A1] (p) | → [C1] (j)\n> [Sub-canvas: sub/deep.canvas]')
-    expect(dagRes.markdown).not.toContain('[Sub-canvas: sub/deep.canvas]\n>')
+    // Body appears immediately after heading, followed by sanitized [Sub-canvas: ...] and incident edges
+    expect(dagRes.markdown).toContain(
+      '### [B2] Right\nright details\n[Sub-canvas: sub/deepname part.canvas]\n← [A1] (p) | → [C1] (j)'
+    )
   })
 })
 
@@ -472,9 +602,9 @@ describe('compileCanvasDiffToMarkdown', () => {
 
     expect(res.markdown.startsWith('# Plan (Incremental Diff)\n\n> +1 added · ~1 updated · -1 removed · 2 edge changes')).toBe(true)
     expect(res.markdown).toContain('## Added Cards')
-    expect(res.markdown).toContain('### [C1] Fresh\n← [A1] (spawn)\n> - fresh bullet')
+    expect(res.markdown).toContain('### [C1] Fresh\n- fresh bullet\n← [A1] (spawn)')
     expect(res.markdown).toContain('## Updated Cards')
-    expect(res.markdown).toContain('### [A1] Root #p0\n→ [C1] (spawn)\n> new body\n> - bullet')
+    expect(res.markdown).toContain('### [A1] Root #p0\nnew body\n- bullet\n→ [C1] (spawn)')
     expect(res.markdown).toContain('## Removed Cards')
     expect(res.markdown).toContain('- [Q1] Lone idea')
     expect(res.markdown).toContain('## Edge Changes')
@@ -496,7 +626,7 @@ describe('compileCanvasDiffToMarkdown', () => {
     )
     expect(res.hasChanges).toBe(true)
     expect(res.updatedCount).toBe(1)
-    expect(res.markdown).toContain('> abcde… (truncated 5 chars)')
+    expect(res.markdown).toContain('abcde… (truncated 5 chars)')
 
     const onlyTitleChange: CanvasDoc = {
       nodes: [card('n1', 'A1', 'Root renamed', 'abcdefghij'), card('n2', 'B1', 'Child')],
@@ -509,7 +639,7 @@ describe('compileCanvasDiffToMarkdown', () => {
     expect(r2.hasChanges).toBe(true)
     expect(r2.updatedCount).toBe(1)
     expect(r2.edgeDeltaCount).toBe(0)
-    expect(r2.markdown).toContain('### [A1] Root renamed\n→ [B1] (a)\n> abcde… (truncated 5 chars)')
+    expect(r2.markdown).toContain('### [A1] Root renamed\nabcde… (truncated 5 chars)\n→ [B1] (a)')
     expect(r2.markdown).not.toContain('## Added Cards')
     expect(r2.markdown).not.toContain('## Removed Cards')
     expect(r2.markdown).not.toContain('## Edge Changes')
@@ -556,18 +686,18 @@ describe('compileCanvasDiffToMarkdown', () => {
     expect(res.updatedCount).toBe(1)
     expect(res.removedCount).toBe(0)
     expect(res.markdown).toContain('## Updated Cards')
-    expect(res.markdown).toContain('### [B1] Sub\n> [Sub-canvas: b.canvas]\n> sub body')
+    expect(res.markdown).toContain('### [B1] Sub\nsub body\n[Sub-canvas: b.canvas]')
     expect(res.markdown).not.toContain('[Sub-canvas: a.canvas]')
 
-    // Adding a sub-canvas link to a plain text card also counts as an update
+    // Adding a sub-canvas link to a plain text card also counts as an update (and sanitizes `]` / newlines)
     const plainBefore: CanvasDoc = { nodes: [card('n1', 'A1', 'Root', 'body')], edges: [] }
     const linkedAfter: CanvasDoc = {
-      nodes: [{ ...card('n1', 'A1', 'Root', 'body'), type: 'file', file: 'x.canvas' }],
+      nodes: [{ ...card('n1', 'A1', 'Root', 'body'), type: 'file', file: 'x]\ny.canvas' }],
       edges: []
     }
     const linkedRes = compileCanvasDiffToMarkdown(plainBefore, linkedAfter, { canvasName: 'Plan' })
     expect(linkedRes.hasChanges).toBe(true)
     expect(linkedRes.updatedCount).toBe(1)
-    expect(linkedRes.markdown).toContain('### [A1] Root\n> [Sub-canvas: x.canvas]\n> body')
+    expect(linkedRes.markdown).toContain('### [A1] Root\nbody\n[Sub-canvas: x y.canvas]')
   })
 })

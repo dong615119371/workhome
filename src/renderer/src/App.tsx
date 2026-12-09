@@ -5,7 +5,13 @@ import { compileCanvasDiffToMarkdown, compileCanvasToMarkdown } from '@shared/co
 import type { FeedScopeMode } from '@shared/types'
 import { getLocalizedInjectionTemplates } from '@shared/i18n'
 import { useWorkbenchStore } from '@/store/workbenchStore'
-import { formatDiffSummary, normalizePathKey, toCompileOptions } from '@/lib/compileFeed'
+import {
+  formatDiffSummary,
+  formatPathForPrompt,
+  makeFedBaselineKey,
+  resolveEffectiveFeedTerminalId,
+  toCompileOptions
+} from '@/lib/compileFeed'
 import { STORAGE_KEYS, readLocalNumber, writeLocalNumber } from '@/lib/storage'
 import { WorkspaceSidebar } from '@/components/WorkspaceSidebar'
 import { CanvasView } from '@/components/CanvasView'
@@ -159,7 +165,8 @@ export function App(): React.JSX.Element {
           return
         }
         const rawDoc = getCurrentRawDoc()
-        const pathKey = normalizePathKey(activePath)
+        const targetTerminalId = resolveEffectiveFeedTerminalId(state)
+        const baselineKey = makeFedBaselineKey(activePath, targetTerminalId)
         const templates = getLocalizedInjectionTemplates(locale)
         const templateStr =
           curSettings.injectionTemplateId === 'custom'
@@ -172,20 +179,26 @@ export function App(): React.JSX.Element {
         const writeAndFeed = async (
           markdown: string,
           toastText: string
-        ): Promise<boolean> => {
+        ): Promise<{ fed: boolean; tabId: string | null }> => {
           const written = await window.workbench.writeCompiledMarkdown(
             workspaceFolder,
             activeCanvasName || t('app.untitledCanvas'),
             markdown
           )
-          const cmdText = templateStr.replaceAll('{rel}', written.latestRelPath)
+          const formattedAbs = formatPathForPrompt(written.latestPath)
+          const cmdText = templateStr
+            .replaceAll('{abs}', formattedAbs)
+            .replaceAll('{rel}', written.latestRelPath)
           setRightDockOpen(true)
-          const fed =
-            rightDockRef.current?.feedText(cmdText, curSettings.autoSubmitOnFeed) ?? false
+          const res = rightDockRef.current?.feedText(
+            cmdText,
+            curSettings.autoSubmitOnFeed,
+            targetTerminalId
+          ) ?? { fed: false, tabId: null }
           // Only confirm when the text really landed in an existing terminal,
           // so the "new terminal created" toast is never overwritten.
-          if (fed) showToast(toastText.replaceAll('{rel}', written.latestRelPath))
-          return fed
+          if (res.fed) showToast(toastText.replaceAll('{rel}', written.latestRelPath))
+          return res
         }
 
         if (scope === 'selected') {
@@ -198,23 +211,23 @@ export function App(): React.JSX.Element {
             ...compileOptions,
             selectedNodeIds: selectedIds
           })
-          const fed = await writeAndFeed(
+          const res = await writeAndFeed(
             compiled.markdown,
             t('app.toast.fedSelected', { count: selectedIds.length, rel: '{rel}' })
           )
-          if (fed) state.recordFedDoc(activePath, rawDoc)
+          if (res.fed) state.recordFedDoc(activePath, rawDoc, res.tabId)
           return
         }
 
         if (scope === 'diff') {
-          const prevDoc = state.lastFedDocByCanvas[pathKey]
+          const prevDoc = baselineKey ? state.lastFedDocByCanvas[baselineKey] : undefined
           if (!prevDoc) {
             const compiled = compileCanvasToMarkdown(rawDoc, compileOptions)
-            const fed = await writeAndFeed(
+            const res = await writeAndFeed(
               compiled.markdown,
               t('app.toast.firstFeedBaseline', { rel: '{rel}' })
             )
-            if (fed) state.recordFedDoc(activePath, rawDoc)
+            if (res.fed) state.recordFedDoc(activePath, rawDoc, res.tabId)
             return
           }
           const diff = compileCanvasDiffToMarkdown(prevDoc, rawDoc, compileOptions)
@@ -222,20 +235,20 @@ export function App(): React.JSX.Element {
             showToast(t('app.toast.noCanvasChanges'))
             return
           }
-          const fed = await writeAndFeed(
+          const res = await writeAndFeed(
             diff.markdown,
             t('app.toast.diffFeed', { summary: formatDiffSummary(t, diff), rel: '{rel}' })
           )
-          if (fed) state.recordFedDoc(activePath, rawDoc)
+          if (res.fed) state.recordFedDoc(activePath, rawDoc, res.tabId)
           return
         }
 
         const compiled = compileCanvasToMarkdown(rawDoc, compileOptions)
-        const fed = await writeAndFeed(
+        const res = await writeAndFeed(
           compiled.markdown,
           t('app.toast.feedFull', { rel: '{rel}' })
         )
-        if (fed) state.recordFedDoc(activePath, rawDoc)
+        if (res.fed) state.recordFedDoc(activePath, rawDoc, res.tabId)
       } catch (err) {
         showToast(
           t('app.toast.feedFailed', {
@@ -264,9 +277,13 @@ export function App(): React.JSX.Element {
           .map((l) => l.trim())
           .filter(Boolean)
           .join(' | ')
+        const targetTerminalId = resolveEffectiveFeedTerminalId(useWorkbenchStore.getState())
         setRightDockOpen(true)
-        const fed = rightDockRef.current?.feedText(compact, false) ?? false
-        if (fed) showToast(t('app.toast.directInjected'))
+        const res = rightDockRef.current?.feedText(compact, false, targetTerminalId) ?? {
+          fed: false,
+          tabId: null
+        }
+        if (res.fed) showToast(t('app.toast.directInjected'))
       } catch (err) {
         showToast(
           t('app.toast.feedFailed', {

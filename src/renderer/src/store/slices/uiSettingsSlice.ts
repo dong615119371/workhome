@@ -55,6 +55,7 @@ export const createUiSettingsSlice: WorkbenchSliceCreator<UiSettingsSlice> = (se
   commandPaletteOpen: false,
   settingsOpen: false,
   settingsTab: 'canvas',
+  subCanvasDialogTarget: null,
   lastToast: null,
   appMeta: null,
   updateCheck: null,
@@ -129,6 +130,8 @@ export const createUiSettingsSlice: WorkbenchSliceCreator<UiSettingsSlice> = (se
       settingsTab: tab ?? s.settingsTab
     })),
   setSettingsTab: (tab) => set({ settingsTab: tab }),
+
+  setSubCanvasDialogTarget: (target) => set({ subCanvasDialogTarget: target }),
 
   showToast: (msg) => {
     set({ lastToast: msg })

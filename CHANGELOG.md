@@ -2,6 +2,27 @@
 
 All notable changes to **Workhome（工作屋）** are documented in this file.
 
+## [0.4.2] - 2026-12-10
+
+### Highlights
+- **In-App Update Checker Web Fallback**:
+  - Automatically falls back from `api.github.com` to GitHub web release JSON (`github.com/<repo>/releases/latest`) + `releases/expanded_assets/<tag>` when hitting anonymous `403 / 429` API rate limits or transient API failures, and exposes the **Open GitHub Releases** button on error states in Settings.
+- **Portable Bundle Slimming & Terminal RAM Reduction**:
+  - Trimmed unused frontend `node_modules`, non-`win32-x64` `node-pty` binaries/PDBs, and 53 unused Chromium locale packs (`electronLanguages: ['zh-CN', 'en-US']`) in `electron-builder.yml`, cutting unpacked portable size by ~90 MB with zero feature loss.
+  - Released terminal `WebglAddon` contexts automatically when tabs are hidden or the work dock is collapsed (re-attaching on visible), and lowered default terminal `scrollback` from `6000` to `3000`.
+- **Multi-Agent Targeted Feed & Default Absolute Paths**:
+  - Added double-click and context-menu terminal tab renaming (preserved across shell restarts), a compact target terminal switcher (`→ <tab>`) shown only when `>= 2` terminals are open, and per-`(canvas, terminalTab)` diff baseline isolation so multiple CLI Agents never collide.
+  - Added `{abs}` placeholder (auto-quoted when paths contain spaces) as the default for standard and path-only feed templates while keeping `@{rel}` for `@`-mention agents and full `{rel}` backward compatibility.
+  - Added atomic lockfile serialization (`withFileLockSync`) on CLI canvas write paths (`propose`, `card add`, `edge add`) to prevent concurrent same-canvas clobbering.
+- **Readable Markdown Compilation & Complete Sub-Canvas UX**:
+  - Reordered compiled cards so body text immediately follows the subject title (with `← / →` links and sanitized `[Sub-canvas: ...]` markers placed after the body), inlined short single-line continuations in tree/unconnected outlines, and replaced blanket `> ` quoting with minimal structural guards.
+  - Added sub-canvas entrypoints in the bottom floating toolbar, `Ctrl+K` Command Palette, and card right-click menu (**Link / Change / Open / Unlink sub-canvas**), plus a unified create-or-link dialog (`SubCanvasDialog`) and automatic workspace-wide link rewriting when renaming `.canvas` files.
+- **Security & Quality Guardrails**:
+  - Enabled `sandbox: true` on the main Electron window and visual audit window.
+  - Hardened `assertInsideWorkspace()` against symlink/junction (including dangling link) escapes and ensured `atomicWriteFileSync()` cleans up `.tmp` files on failure.
+  - Prevented CLI `propose` explicit `x/y` coordinates from visually overlapping existing cards (relocating colliding cards to the right safe zone with 24px clearance).
+  - Upgraded `scripts/visual-audit-main.cjs` into a real regression gate checking Electron 40 renderer errors and selected-card resize handle alignment (`<= 2.5px`).
+
 ## [0.4.1] - 2026-12-09
 
 ### Highlights

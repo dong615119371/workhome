@@ -138,13 +138,94 @@ export function inferEdgeSides(fromBox: RectBox, toBox: RectBox): {
     : { fromSide: 'top', toSide: 'bottom' }
 }
 
-function boxesOverlap(a: RectBox, b: RectBox, pad = 24): boolean {
+export function rectsOverlap(a: RectBox, b: RectBox, margin = 24): boolean {
   return !(
-    a.x + a.width + pad <= b.x ||
-    b.x + b.width + pad <= a.x ||
-    a.y + a.height + pad <= b.y ||
-    b.y + b.height + pad <= a.y
+    a.x + a.width + margin <= b.x ||
+    b.x + b.width + margin <= a.x ||
+    a.y + a.height + margin <= b.y ||
+    b.y + b.height + margin <= a.y
   )
+}
+
+export function nodeToRectBox(node: CanvasNodeRaw): RectBox {
+  return {
+    x: Number.isFinite(node.x) ? Math.round(node.x) : 0,
+    y: Number.isFinite(node.y) ? Math.round(node.y) : 0,
+    width: Math.max(MIN_WIDTH, Number.isFinite(node.width) ? Math.round(node.width) : 260),
+    height: Math.max(MIN_HEIGHT, Number.isFinite(node.height) ? Math.round(node.height) : 130)
+  }
+}
+
+/**
+ * Checks every newly laid-out box against all `existingBoxes` using `margin`
+ * clearance. Non-overlapping boxes keep their exact coordinates; any box that
+ * overlaps an existing node is relocated into the safe right-hand zone starting
+ * at `(safeOriginX, safeOriginY)` and stacked vertically with `rowGap` so
+ * relocated boxes never overlap existing nodes, kept new boxes, or each other.
+ */
+export function resolveNonOverlappingBoxes(
+  boxes: Map<string, RectBox>,
+  existingBoxes: RectBox[],
+  options: {
+    safeOriginX: number
+    safeOriginY: number
+    margin?: number
+    rowGap?: number
+  }
+): Map<string, RectBox> {
+  const result = new Map<string, RectBox>()
+  if (existingBoxes.length === 0 || boxes.size === 0) {
+    for (const [k, b] of boxes) result.set(k, { ...b })
+    return result
+  }
+
+  const margin = options.margin ?? 24
+  const rowGap = Math.max(margin, Math.round(options.rowGap ?? 64))
+  const safeX = Math.round(options.safeOriginX)
+  let curY = Math.round(options.safeOriginY)
+
+  const needsRelocation: string[] = []
+  const occupied: RectBox[] = existingBoxes.map((b) => ({ ...b }))
+
+  for (const [key, box] of boxes) {
+    if (existingBoxes.some((existing) => rectsOverlap(box, existing, margin))) {
+      needsRelocation.push(key)
+    } else {
+      const kept = { ...box }
+      result.set(key, kept)
+      occupied.push(kept)
+    }
+  }
+
+  for (const key of needsRelocation) {
+    const orig = boxes.get(key)!
+    let candidateY = curY
+    let candidate: RectBox = {
+      x: safeX,
+      y: candidateY,
+      width: orig.width,
+      height: orig.height
+    }
+
+    while (true) {
+      const collisions = occupied.filter((occ) => rectsOverlap(candidate, occ, margin))
+      if (collisions.length === 0) break
+      const maxBottom = collisions.reduce((m, c) => Math.max(m, c.y + c.height), candidateY)
+      candidateY = maxBottom + rowGap
+      candidate = {
+        x: safeX,
+        y: candidateY,
+        width: orig.width,
+        height: orig.height
+      }
+    }
+
+    result.set(key, candidate)
+    occupied.push(candidate)
+    curY = candidate.y + candidate.height + rowGap
+  }
+
+  return result
 }
 
 export function findFreeSpot(
@@ -187,7 +268,7 @@ export function findFreeSpot(
       width: size.width,
       height: size.height
     }
-    if (!existingBoxes.some((b) => boxesOverlap(candidate, b, 20))) {
+    if (!existingBoxes.some((b) => rectsOverlap(candidate, b, 24))) {
       return { x: candidate.x, y: candidate.y }
     }
   }

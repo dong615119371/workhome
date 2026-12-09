@@ -7,16 +7,21 @@ directories:
 asar: true
 npmRebuild: false
 nodeGypRebuild: false
+electronLanguages:
+  - zh-CN
+  - en-US
 files:
   - out/**
   - resources/icon.ico
   - resources/icon.png
   - package.json
-  - node_modules/node-pty/**
+  - "!node_modules/!(node-pty){,/**}"
   - "!node_modules/node-pty/src/**"
   - "!node_modules/node-pty/third_party/**"
-  - "!node_modules/node-pty/prebuilds/darwin-*/**"
-  - "!node_modules/node-pty/prebuilds/linux-*/**"
+  - "!node_modules/node-pty/build/**"
+  - "!node_modules/node-pty/scripts/**"
+  - "!node_modules/node-pty/typings/**"
+  - "!node_modules/node-pty/prebuilds/!(win32-x64)/**"
   - "!node_modules/node-pty/**/*.pdb"
 asarUnpack:
   - node_modules/node-pty/**

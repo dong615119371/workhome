@@ -117,27 +117,128 @@ export function createCanvasInWorkspace(
   }
 }
 
+function namesEqual(a: string, b: string): boolean {
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+}
+
+function pathsEqual(a: string, b: string): boolean {
+  return namesEqual(path.resolve(a), path.resolve(b))
+}
+
+function rewriteRenamedCanvasFileRef(
+  rawRef: string,
+  oldFileName: string,
+  newFileName: string,
+  safeOldPath: string,
+  scanDir: string,
+  renamedDir: string,
+  workspaceFolder?: string
+): string | null {
+  if (!rawRef) return null
+  const lastSlashIdx = Math.max(rawRef.lastIndexOf('/'), rawRef.lastIndexOf('\\'))
+  const prefix = lastSlashIdx >= 0 ? rawRef.slice(0, lastSlashIdx + 1) : ''
+  const refBaseName = lastSlashIdx >= 0 ? rawRef.slice(lastSlashIdx + 1) : rawRef
+
+  if (!namesEqual(refBaseName, oldFileName)) return null
+
+  const resolvesToOldFromScanDir = pathsEqual(path.resolve(scanDir, rawRef), safeOldPath)
+  const resolvesToOldFromWorkspace = workspaceFolder
+    ? pathsEqual(path.resolve(workspaceFolder, rawRef), safeOldPath)
+    : false
+
+  if (!resolvesToOldFromScanDir && !resolvesToOldFromWorkspace) {
+    return null
+  }
+
+  return `${prefix}${newFileName}`
+}
+
+function syncRenamedCanvasReferences(
+  renamedDir: string,
+  oldFileName: string,
+  newFileName: string,
+  safeOldPath: string,
+  workspaceFolder?: string,
+  onModifiedPath?: (filePath: string) => void
+): void {
+  const dirsToScan = [renamedDir]
+  if (workspaceFolder && !pathsEqual(workspaceFolder, renamedDir)) {
+    dirsToScan.push(workspaceFolder)
+  }
+
+  for (const scanDir of dirsToScan) {
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(scanDir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.canvas')) continue
+      const candidatePath = path.join(scanDir, entry.name)
+      try {
+        const doc = readCanvasFile(candidatePath, workspaceFolder)
+        let modified = false
+        for (const node of doc.nodes) {
+          if (node.type !== 'file' || typeof node.file !== 'string') continue
+          const nextFile = rewriteRenamedCanvasFileRef(
+            node.file,
+            oldFileName,
+            newFileName,
+            safeOldPath,
+            scanDir,
+            renamedDir,
+            workspaceFolder
+          )
+          if (nextFile !== null && nextFile !== node.file) {
+            node.file = nextFile
+            modified = true
+          }
+        }
+        if (modified) {
+          onModifiedPath?.(candidatePath)
+          saveCanvasFile(candidatePath, doc, workspaceFolder)
+        }
+      } catch {
+        // Skip unreadable or invalid sibling .canvas files
+      }
+    }
+  }
+}
+
 export function renameCanvasFile(
   oldPath: string,
   newName: string,
-  workspaceFolder?: string
+  workspaceFolder?: string,
+  onModifiedPath?: (filePath: string) => void
 ): CanvasFileSummary {
   const safeOldPath = workspaceFolder ? assertInsideWorkspace(workspaceFolder, oldPath) : oldPath
   if (!safeOldPath.toLowerCase().endsWith('.canvas')) {
     throw new Error('Only .canvas files can be renamed')
   }
   const dir = path.dirname(safeOldPath)
+  const oldFileName = path.basename(safeOldPath)
   const base = sanitizeCanvasBaseName(newName)
   const targetName = `${base}.canvas`
   const targetPath = workspaceFolder
     ? assertInsideWorkspace(workspaceFolder, path.join(dir, targetName))
     : path.join(dir, targetName)
 
-  if (path.resolve(safeOldPath).toLowerCase() !== path.resolve(targetPath).toLowerCase()) {
+  const didRename = path.resolve(safeOldPath).toLowerCase() !== path.resolve(targetPath).toLowerCase()
+  if (didRename) {
     if (fs.existsSync(targetPath)) {
       throw new Error(`A canvas named "${targetName}" already exists`)
     }
     fs.renameSync(safeOldPath, targetPath)
+    syncRenamedCanvasReferences(
+      dir,
+      oldFileName,
+      targetName,
+      safeOldPath,
+      workspaceFolder,
+      onModifiedPath
+    )
   }
 
   const stat = fs.statSync(targetPath)
@@ -204,7 +305,9 @@ export function writeCompiledMarkdown(
 
   // Backward-compatible mirror of the most recent compile
   const mirrorLatestPath = path.join(outDir, 'latest.md')
-  atomicWriteFileSync(mirrorLatestPath, normalized)
+  if (path.resolve(latestPath).toLowerCase() !== path.resolve(mirrorLatestPath).toLowerCase()) {
+    atomicWriteFileSync(mirrorLatestPath, normalized)
+  }
 
   const now = new Date()
   const pad = (n: number): string => String(n).padStart(2, '0')

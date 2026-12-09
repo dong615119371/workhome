@@ -22,6 +22,7 @@
     "src/cli/**/*",
     "src/preload/**/*",
     "src/shared/**/*",
+    "src/renderer/src/lib/compileFeed.ts",
     "src/renderer/src/lib/storage.ts",
     "src/renderer/src/store/canvasCodec.ts",
     "src/renderer/src/store/terminalDraftStore.ts",

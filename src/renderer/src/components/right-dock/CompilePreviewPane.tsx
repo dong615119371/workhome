@@ -3,8 +3,13 @@ import { Check, Copy, History, Send, Settings, Terminal } from 'lucide-react'
 import { compileCanvasDiffToMarkdown, compileCanvasToMarkdown } from '@shared/compiler'
 import { type CompiledSnapshotItem, type FeedScopeMode } from '@shared/types'
 import { getLocalizedInjectionTemplates } from '@shared/i18n'
-import { useWorkbenchStore } from '@/store/workbenchStore'
-import { formatDiffSummary, normalizePathKey, toCompileOptions } from '@/lib/compileFeed'
+import { useWorkbenchStore, type RightTab } from '@/store/workbenchStore'
+import {
+  formatDiffSummary,
+  makeFedBaselineKey,
+  resolveEffectiveFeedTerminalId,
+  toCompileOptions
+} from '@/lib/compileFeed'
 import { Button } from '../ui/primitives'
 import { useT, type MessageKey } from '@/lib/i18n'
 
@@ -40,6 +45,11 @@ export function CompilePreviewPane({
   const activeCanvasPath = useWorkbenchStore((s) => s.activeCanvasPath)
   const lastFedDocByCanvas = useWorkbenchStore((s) => s.lastFedDocByCanvas)
   const clearFedDoc = useWorkbenchStore((s) => s.clearFedDoc)
+  const rightTabs = useWorkbenchStore((s) => s.rightTabs)
+  const activeRightTabId = useWorkbenchStore((s) => s.activeRightTabId)
+  const lastActiveTerminalTabId = useWorkbenchStore((s) => s.lastActiveTerminalTabId)
+  const feedTargetTerminalTabId = useWorkbenchStore((s) => s.feedTargetTerminalTabId)
+  const setFeedTargetTerminalTabId = useWorkbenchStore((s) => s.setFeedTargetTerminalTabId)
   const settings = useWorkbenchStore((s) => s.settings)
   const updateSettings = useWorkbenchStore((s) => s.updateSettings)
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen)
@@ -51,9 +61,22 @@ export function CompilePreviewPane({
   const [snapshots, setSnapshots] = React.useState<CompiledSnapshotItem[]>([])
   const [showHistory, setShowHistory] = React.useState(false)
 
+  const terminalTabs = React.useMemo(
+    () => rightTabs.filter((tab) => tab.type === 'terminal'),
+    [rightTabs]
+  )
+  const effectiveTargetId = resolveEffectiveFeedTerminalId({
+    rightTabs,
+    activeRightTabId,
+    lastActiveTerminalTabId,
+    feedTargetTerminalTabId
+  })
+  const tabLabel = (tab: RightTab): string =>
+    tab.titleKey ? t(tab.titleKey, tab.titleParams) : tab.title
+
   const scope = settings.feedScopeMode
-  const pathKey = activeCanvasPath ? normalizePathKey(activeCanvasPath) : ''
-  const prevDoc = pathKey ? lastFedDocByCanvas[pathKey] : undefined
+  const baselineKey = makeFedBaselineKey(activeCanvasPath, effectiveTargetId)
+  const prevDoc = baselineKey ? lastFedDocByCanvas[baselineKey] : undefined
 
   const fullCompiled = React.useMemo(
     () =>
@@ -183,7 +206,9 @@ export function CompilePreviewPane({
             <button
               type="button"
               title={t('preview.resetBaselineTitle')}
-              onClick={() => activeCanvasPath && clearFedDoc(activeCanvasPath)}
+              onClick={() =>
+                activeCanvasPath && clearFedDoc(activeCanvasPath, effectiveTargetId)
+              }
               className="shrink-0 cursor-pointer whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
               {t('preview.resetBaseline')}
@@ -306,10 +331,27 @@ export function CompilePreviewPane({
             </Button>
           </div>
 
-          <Button variant="primary" size="xs" onClick={() => void onFeedByFile()}>
-            <Send className="h-3 w-3" />
-            <span>{t('preview.feedToFile')}</span>
-          </Button>
+          <div className="flex items-center gap-1.5">
+            {terminalTabs.length >= 2 && effectiveTargetId && (
+              <select
+                aria-label={t('preview.feedTargetLabel')}
+                title={t('preview.feedTargetTitle')}
+                value={effectiveTargetId}
+                onChange={(e) => setFeedTargetTerminalTabId(e.target.value)}
+                className="h-6 max-w-[132px] cursor-pointer truncate rounded border border-[var(--border-subtle)] bg-[var(--bg-app)] px-1.5 text-[10.5px] text-[var(--text-secondary)] focus:border-[var(--border-focus)] focus:outline-none"
+              >
+                {terminalTabs.map((tab) => (
+                  <option key={tab.id} value={tab.id}>
+                    → {tabLabel(tab)}
+                  </option>
+                ))}
+              </select>
+            )}
+            <Button variant="primary" size="xs" onClick={() => void onFeedByFile()}>
+              <Send className="h-3 w-3" />
+              <span>{t('preview.feedToFile')}</span>
+            </Button>
+          </div>
         </div>
       </div>
     </div>

@@ -7,7 +7,7 @@ import type {
   WorkspaceSlice
 } from '../types'
 import { tIn } from '../i18n'
-import { normalizePathKey } from '@/lib/compileFeed'
+import { makeFedBaselineKey, normalizePathKey } from '@/lib/compileFeed'
 
 function samePath(a: string | null | undefined, b: string | null | undefined): boolean {
   if (!a || !b) return false
@@ -212,7 +212,12 @@ export function createWorkspaceSlice(
       get().showToast(tIn(get().settings.locale, 'workspace.toast.backTo', { name: target.name }))
     },
 
-    createSubCanvasLinkCard: async (x: number, y: number, name: string) => {
+    createSubCanvasLinkCard: async (
+      x: number,
+      y: number,
+      name: string,
+      opts?: { attachToNodeId?: string }
+    ) => {
       const folder = get().workspaceFolder
       if (!folder) {
         get().showToast(tIn(get().settings.locale, 'workspace.toast.openFirst'))
@@ -226,30 +231,83 @@ export function createWorkspaceSlice(
         )
         const info = await window.workbench.listCanvases(folder)
         set({ canvases: info.canvases })
-        get().addCardAt(Math.round(x), Math.round(y), {
-          title: summary.name,
-          linkedCanvasFile: summary.fileName,
-          colorPreset: 'slate'
-        })
-        get().showToast(tIn(get().settings.locale, 'workspace.toast.subCanvasCreated', { name: summary.name }))
+        if (opts?.attachToNodeId) {
+          get().updateCardData(opts.attachToNodeId, {
+            linkedCanvasFile: summary.fileName
+          })
+          get().showToast(
+            tIn(get().settings.locale, 'workspace.toast.subCanvasLinked', { name: summary.name })
+          )
+        } else {
+          get().addCardAt(Math.round(x), Math.round(y), {
+            title: summary.name,
+            linkedCanvasFile: summary.fileName,
+            colorPreset: 'slate'
+          })
+          get().showToast(
+            tIn(get().settings.locale, 'workspace.toast.subCanvasCreated', { name: summary.name })
+          )
+        }
       } catch (err) {
-        get().showToast(err instanceof Error ? err.message : tIn(get().settings.locale, 'workspace.toast.subCanvasFailed'))
+        get().showToast(
+          err instanceof Error
+            ? err.message
+            : tIn(get().settings.locale, 'workspace.toast.subCanvasFailed')
+        )
       }
     },
 
-    recordFedDoc: (canvasPath, doc) => {
-      const key = normalizePathKey(canvasPath)
+    insertSubCanvasLinkCard: (x, y, canvasFileName, canvasName) => {
+      get().addCardAt(Math.round(x), Math.round(y), {
+        title: canvasName,
+        linkedCanvasFile: canvasFileName,
+        colorPreset: 'slate'
+      })
+      get().showToast(
+        tIn(get().settings.locale, 'workspace.toast.subCanvasInserted', { name: canvasName })
+      )
+    },
+
+    linkExistingCanvasToCard: (nodeId, canvasFileName, canvasName) => {
+      get().updateCardData(nodeId, { linkedCanvasFile: canvasFileName })
+      get().showToast(
+        tIn(get().settings.locale, 'workspace.toast.subCanvasLinked', {
+          name: canvasName || canvasFileName.replace(/\.canvas$/i, '')
+        })
+      )
+    },
+
+    unlinkSubCanvasFromCard: (nodeId) => {
+      get().updateCardData(nodeId, { linkedCanvasFile: undefined })
+      get().showToast(tIn(get().settings.locale, 'workspace.toast.subCanvasUnlinked'))
+    },
+
+    recordFedDoc: (canvasPath, doc, terminalTabId) => {
+      const key = makeFedBaselineKey(canvasPath, terminalTabId)
       if (!key) return
       set((s) => ({ lastFedDocByCanvas: { ...s.lastFedDocByCanvas, [key]: doc } }))
     },
 
-    clearFedDoc: (canvasPath) => {
-      const key = normalizePathKey(canvasPath)
+    clearFedDoc: (canvasPath, terminalTabId) => {
+      const key = makeFedBaselineKey(canvasPath, terminalTabId)
       if (!key) return
       set((s) => {
         if (!(key in s.lastFedDocByCanvas)) return {}
         const next = { ...s.lastFedDocByCanvas }
         delete next[key]
+        return { lastFedDocByCanvas: next }
+      })
+    },
+
+    clearFedDocsForTerminal: (terminalTabId) => {
+      const suffix = `::${terminalTabId}`
+      set((s) => {
+        const keys = Object.keys(s.lastFedDocByCanvas)
+        if (!keys.some((k) => k.endsWith(suffix))) return {}
+        const next = { ...s.lastFedDocByCanvas }
+        for (const k of keys) {
+          if (k.endsWith(suffix)) delete next[k]
+        }
         return { lastFedDocByCanvas: next }
       })
     },
@@ -332,6 +390,10 @@ export function createWorkspaceSlice(
     renameCanvas: async (filePath: string, newName: string) => {
       try {
         await get().flushSaveNow()
+        saveCtrl.cancelPendingSave()
+        const normOldFull = normalizePathKey(filePath)
+        const oldFileName = filePath.split(/[\\/]/).pop() ?? ''
+        const oldFileLower = oldFileName.toLowerCase()
         const updated = await window.workbench.renameCanvas(filePath, newName)
         const folder = get().workspaceFolder
         const info = await window.workbench.listCanvases(folder)
@@ -340,14 +402,66 @@ export function createWorkspaceSlice(
           const oldKey = normalizePathKey(filePath)
           const newKey = normalizePathKey(updated.fullPath)
           const fedDocs = { ...s.lastFedDocByCanvas }
-          if (oldKey && oldKey !== newKey && oldKey in fedDocs) {
-            fedDocs[newKey] = fedDocs[oldKey]
-            delete fedDocs[oldKey]
+          if (oldKey && oldKey !== newKey) {
+            const oldPrefix = `${oldKey}::`
+            for (const key of Object.keys(fedDocs)) {
+              if (key === oldKey) {
+                fedDocs[newKey] = fedDocs[key]
+                delete fedDocs[key]
+              } else if (key.startsWith(oldPrefix)) {
+                fedDocs[`${newKey}::${key.slice(oldPrefix.length)}`] = fedDocs[key]
+                delete fedDocs[key]
+              }
+            }
           }
+          // Sync in-memory sub-canvas links in the active canvas only when the
+          // relative ref resolves to the exact renamed canvas file path.
+          const activeDir = (s.activeCanvasPath ?? folder)
+            .replace(/\\/g, '/')
+            .replace(/\/[^/]*$/, '')
+            .toLowerCase()
+          const rootDir = folder.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+          const normOldSlash = normOldFull.replace(/\\/g, '/')
+          const nextNodes =
+            oldFileLower && oldFileLower !== updated.fileName.toLowerCase()
+              ? s.nodes.map((node) => {
+                  const ref = node.data.linkedCanvasFile
+                  if (!ref) return node
+                  const normRef = ref.replace(/\\/g, '/')
+                  const cleanRel = normRef.replace(/^\.\//, '')
+                  const refBase = cleanRel.split('/').pop()?.toLowerCase() ?? ''
+                  if (refBase !== oldFileLower) return node
+                  const fromActive = activeDir ? `${activeDir}/${cleanRel}`.toLowerCase() : ''
+                  const fromRoot = rootDir ? `${rootDir}/${cleanRel}`.toLowerCase() : ''
+                  if (
+                    fromActive !== normOldSlash &&
+                    fromRoot !== normOldSlash &&
+                    normRef.toLowerCase() !== normOldSlash
+                  ) {
+                    return node
+                  }
+                  const slashIdx = normRef.lastIndexOf('/')
+                  const nextRef =
+                    slashIdx >= 0
+                      ? `${normRef.slice(0, slashIdx + 1)}${updated.fileName}`
+                      : updated.fileName
+                  return {
+                    ...node,
+                    data: { ...node.data, linkedCanvasFile: nextRef }
+                  }
+                })
+              : s.nodes
+          const nextBreadcrumbs = s.canvasBreadcrumbs.map((crumb) =>
+            samePath(crumb.path, filePath)
+              ? { path: updated.fullPath, name: updated.name }
+              : crumb
+          )
           return {
             canvases: info.canvases,
             activeCanvasPath: wasActive ? updated.fullPath : s.activeCanvasPath,
             activeCanvasName: wasActive ? updated.name : s.activeCanvasName,
+            nodes: nextNodes,
+            canvasBreadcrumbs: nextBreadcrumbs,
             lastFedDocByCanvas: fedDocs
           }
         })
@@ -355,7 +469,9 @@ export function createWorkspaceSlice(
           void window.workbench.setActiveCanvas(updated.fullPath, updated.name)
         }
       } catch (err) {
-        get().showToast(err instanceof Error ? err.message : tIn(get().settings.locale, 'workspace.toast.renameFailed'))
+        get().showToast(
+          err instanceof Error ? err.message : tIn(get().settings.locale, 'workspace.toast.renameFailed')
+        )
       }
     },
 

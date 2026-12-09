@@ -133,6 +133,7 @@ describe('workhome CLI API', () => {
       }
     )
     expect(proposeRes.exitCode).toBe(0)
+    expect(fs.existsSync(`${mainCanvasPath}.wb.lock`)).toBe(false)
     const proposed = JSON.parse(proposeRes.stdout)
     expect(proposed.addedCards.map((c: { cid: string }) => c.cid)).toEqual(['B1', 'B2'])
 
@@ -157,6 +158,7 @@ describe('workhome CLI API', () => {
       { cwd: tmpDir, env: { WORKHOME_WORKSPACE: tmpDir } }
     )
     expect(addCardRes.exitCode).toBe(0)
+    expect(fs.existsSync(`${mainCanvasPath}.wb.lock`)).toBe(false)
     const addedCard = JSON.parse(addCardRes.stdout).card
     expect(addedCard.cid).toBe('B3')
     expect(addedCard.color).toBe('rust')
@@ -180,7 +182,9 @@ describe('workhome CLI API', () => {
       { cwd: tmpDir, env: { WORKHOME_WORKSPACE: tmpDir } }
     )
     expect(addEdgeRes.exitCode).toBe(0)
+    expect(fs.existsSync(`${mainCanvasPath}.wb.lock`)).toBe(false)
     expect(JSON.parse(addEdgeRes.stdout).edge.pattern).toBe('dashed')
+    expect(fs.readdirSync(tmpDir).filter((name) => name.endsWith('.wb.lock'))).toEqual([])
 
     // Human card C1 remains byte-for-byte untouched
     const finalDoc = readCanvasFile(mainCanvasPath, tmpDir)
@@ -204,7 +208,7 @@ describe('workhome CLI API', () => {
     const compiled = JSON.parse(compileRes.stdout)
     expect(compiled.cardCount).toBe(4)
     expect(compiled.markdown).toContain('[B2]')
-    expect(compiled.markdown).toContain('> 不可被 AI 修改')
+    expect(compiled.markdown).toContain('[C1] 人类原卡片: 不可被 AI 修改')
     expect(fs.existsSync(compiled.written.latestPath)).toBe(true)
 
     // Verbose compile uses the concise English structural skeleton

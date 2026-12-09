@@ -7,6 +7,7 @@ import {
   FilePlus,
   FileText,
   FolderOpen,
+  FolderTree,
   Maximize2,
   Minimize2,
   Moon,
@@ -56,6 +57,7 @@ export function CommandPalette({
   const openNewRightTab = useWorkbenchStore((s) => s.openNewRightTab)
   const setCompileSheetOpen = useWorkbenchStore((s) => s.setCompileSheetOpen)
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen)
+  const setSubCanvasDialogTarget = useWorkbenchStore((s) => s.setSubCanvasDialogTarget)
   const requestFocusNode = useWorkbenchStore((s) => s.requestFocusNode)
   const undo = useWorkbenchStore((s) => s.undo)
   const redo = useWorkbenchStore((s) => s.redo)
@@ -92,6 +94,21 @@ export function CommandPalette({
                 >
                   <PlusSquare className="h-3.5 w-3.5 opacity-70" />
                   <span>{t('cmd.newBlankCard')}</span>
+                </Command.Item>
+                <Command.Item
+                  onSelect={() =>
+                    run(() =>
+                      setSubCanvasDialogTarget({
+                        mode: 'create-at',
+                        x: Math.round(260 + Math.random() * 80),
+                        y: Math.round(180 + Math.random() * 60)
+                      })
+                    )
+                  }
+                  className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-2 text-xs text-[var(--text-primary)] aria-selected:bg-[var(--bg-hover)]"
+                >
+                  <FolderTree className="h-3.5 w-3.5 opacity-70" />
+                  <span>{t('cmd.subCanvas')}</span>
                 </Command.Item>
                 <Command.Item
                   onSelect={() => run(onQuickFeed)}

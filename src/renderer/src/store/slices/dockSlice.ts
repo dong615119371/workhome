@@ -29,6 +29,7 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
   ],
   activeRightTabId: 'term-default',
   lastActiveTerminalTabId: 'term-default',
+  feedTargetTerminalTabId: null,
 
   setActiveRightTab: (tabId) =>
     set((s) => {
@@ -39,6 +40,32 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
         activeRightTabId: tabId,
         lastActiveTerminalTabId:
           target.type === 'terminal' ? target.id : s.lastActiveTerminalTabId
+      }
+    }),
+
+  setFeedTargetTerminalTabId: (tabId) =>
+    set((s) => {
+      if (!tabId) return { feedTargetTerminalTabId: null }
+      const exists = s.rightTabs.some((t) => t.id === tabId && t.type === 'terminal')
+      return { feedTargetTerminalTabId: exists ? tabId : null }
+    }),
+
+  renameRightTab: (tabId, newTitle) =>
+    set((s) => {
+      const trimmed = newTitle.trim()
+      if (!trimmed) return {}
+      return {
+        rightTabs: s.rightTabs.map((t) =>
+          t.id === tabId
+            ? ({
+                ...t,
+                title: trimmed,
+                titleKey: undefined,
+                titleParams: undefined,
+                ...(t.type === 'terminal' ? { customTitle: true } : {})
+              } as RightTab)
+            : t
+        )
       }
     }),
 
@@ -191,6 +218,7 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
     })),
 
   closeRightTab: (tabId) => {
+    const closingTab = get().rightTabs.find((t) => t.id === tabId)
     set((s) => {
       const idx = s.rightTabs.findIndex((t) => t.id === tabId)
       if (idx === -1) return {}
@@ -205,7 +233,8 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
         return {
           rightTabs: [fallback],
           activeRightTabId: fallback.id,
-          lastActiveTerminalTabId: null
+          lastActiveTerminalTabId: null,
+          feedTargetTerminalTabId: null
         }
       }
       const nextActive =
@@ -216,29 +245,48 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
         s.lastActiveTerminalTabId === tabId
           ? remaining.find((t) => t.type === 'terminal')?.id ?? null
           : s.lastActiveTerminalTabId
+      const nextFeedTarget =
+        s.feedTargetTerminalTabId === tabId ? null : s.feedTargetTerminalTabId
       return {
         rightTabs: remaining,
         activeRightTabId: nextActive,
-        lastActiveTerminalTabId: nextLastTerm
+        lastActiveTerminalTabId: nextLastTerm,
+        feedTargetTerminalTabId: nextFeedTarget
       }
     })
+    if (closingTab?.type === 'terminal') {
+      get().clearFedDocsForTerminal(tabId)
+    }
     reconcileTerminalDrafts(get().rightTabs)
   },
 
   closeOtherRightTabs: (keepTabId) => {
+    const removedTermIds = get()
+      .rightTabs.filter((t) => t.id !== keepTabId && t.type === 'terminal')
+      .map((t) => t.id)
     set((s) => {
       const keep = s.rightTabs.find((t) => t.id === keepTabId)
       if (!keep) return {}
       return {
         rightTabs: [keep],
         activeRightTabId: keep.id,
-        lastActiveTerminalTabId: keep.type === 'terminal' ? keep.id : null
+        lastActiveTerminalTabId: keep.type === 'terminal' ? keep.id : null,
+        feedTargetTerminalTabId:
+          s.feedTargetTerminalTabId === keep.id && keep.type === 'terminal'
+            ? keep.id
+            : null
       }
     })
+    for (const id of removedTermIds) {
+      get().clearFedDocsForTerminal(id)
+    }
     reconcileTerminalDrafts(get().rightTabs)
   },
 
   closeAllRightTabs: () => {
+    const removedTermIds = get()
+      .rightTabs.filter((t) => t.type === 'terminal')
+      .map((t) => t.id)
     set(() => {
       const fallback: RightTab = {
         id: makeTabId('newtab'),
@@ -249,9 +297,13 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
       return {
         rightTabs: [fallback],
         activeRightTabId: fallback.id,
-        lastActiveTerminalTabId: null
+        lastActiveTerminalTabId: null,
+        feedTargetTerminalTabId: null
       }
     })
+    for (const id of removedTermIds) {
+      get().clearFedDocsForTerminal(id)
+    }
     reconcileTerminalDrafts(get().rightTabs)
   },
 

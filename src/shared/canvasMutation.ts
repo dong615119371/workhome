@@ -17,6 +17,8 @@ import {
   findFreeSpot,
   inferEdgeSides,
   layoutSubgraph,
+  nodeToRectBox,
+  resolveNonOverlappingBoxes,
   type LayoutDirection
 } from './canvasLayout'
 
@@ -401,7 +403,7 @@ export function appendSubgraphToDoc(
     }))
     .filter((e) => e.fromKey && e.toKey)
 
-  const boxes = layoutSubgraph(
+  const rawBoxes = layoutSubgraph(
     preparedCards.map((c) => ({
       key: c.key,
       title: c.title,
@@ -419,6 +421,27 @@ export function appendSubgraphToDoc(
       originY
     }
   )
+
+  const boxes =
+    prevNodes.length > 0 && rawBoxes.size > 0
+      ? (() => {
+          const existingBoxes = prevNodes.map(nodeToRectBox)
+          const existingMaxX = existingBoxes.reduce(
+            (m, b) => Math.max(m, b.x + b.width),
+            bounds.empty ? -Infinity : bounds.maxX
+          )
+          const safeOriginX = existingMaxX + gap
+          const safeOriginY = bounds.empty
+            ? existingBoxes.reduce((m, b) => Math.min(m, b.y), 60)
+            : bounds.minY
+          return resolveNonOverlappingBoxes(rawBoxes, existingBoxes, {
+            safeOriginX,
+            safeOriginY,
+            margin: 24,
+            rowGap: 64
+          })
+        })()
+      : rawBoxes
 
   const newNodes: CanvasNodeRaw[] = []
   const addedCards: AddedCardSummary[] = []

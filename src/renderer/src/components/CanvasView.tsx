@@ -16,6 +16,7 @@ import { EdgeMarkerDefs } from './canvas/CanvasEdgeMarkers'
 import { CanvasAlignmentGuides } from './canvas/CanvasAlignmentGuides'
 import { CanvasFloatingToolbar } from './canvas/CanvasFloatingToolbar'
 import { CanvasContextMenu, type CanvasContextTarget } from './canvas/CanvasContextMenu'
+import { SubCanvasDialog } from './canvas/SubCanvasDialog'
 import { useCanvasShortcuts } from './canvas/useCanvasShortcuts'
 import {
   EMPTY_SNAP_LOCK,
@@ -70,6 +71,7 @@ export function CanvasView({
   const onConnect = useWorkbenchStore((s) => s.onConnect)
   const addCardAt = useWorkbenchStore((s) => s.addCardAt)
   const setActiveEdgeId = useWorkbenchStore((s) => s.setActiveEdgeId)
+  const setSubCanvasDialogTarget = useWorkbenchStore((s) => s.setSubCanvasDialogTarget)
 
   const wrapperRef = React.useRef<HTMLDivElement>(null)
   const snapLockRef = React.useRef<{ nodeId: string | null; lock: SmartSnapLockState }>({
@@ -293,16 +295,25 @@ export function CanvasView({
     return () => clearTimeout(t)
   }, [activeCanvasPath, fitVisibleArea])
 
-  const addCardAtCenter = React.useCallback(() => {
+  const getVisibleCenterFlowPos = React.useCallback(() => {
     const rect = wrapperRef.current?.getBoundingClientRect()
     const totalW = rect ? rect.width : window.innerWidth
     const leftEdge = rect ? rect.left : 0
     const visW = Math.max(120, totalW - insetLeft - insetRight)
     const cx = leftEdge + insetLeft + visW / 2
     const cy = rect ? rect.top + rect.height / 2 : window.innerHeight / 2
-    const pos = screenToFlowPosition({ x: cx, y: cy })
+    return screenToFlowPosition({ x: cx, y: cy })
+  }, [insetLeft, insetRight, screenToFlowPosition])
+
+  const addCardAtCenter = React.useCallback(() => {
+    const pos = getVisibleCenterFlowPos()
     addCardAt(pos.x - 130, pos.y - 60)
-  }, [addCardAt, insetLeft, insetRight, screenToFlowPosition])
+  }, [addCardAt, getVisibleCenterFlowPos])
+
+  const openSubCanvasDialogAtCenter = React.useCallback(() => {
+    const pos = getVisibleCenterFlowPos()
+    setSubCanvasDialogTarget({ mode: 'create-at', x: pos.x - 130, y: pos.y - 60 })
+  }, [getVisibleCenterFlowPos, setSubCanvasDialogTarget])
 
   const handlePaneDoubleClick = React.useCallback(
     (e: React.MouseEvent) => {
@@ -463,6 +474,7 @@ export function CanvasView({
         insetLeft={insetLeft}
         insetRight={insetRight}
         onAddCardAtCenter={addCardAtCenter}
+        onOpenSubCanvasDialog={openSubCanvasDialogAtCenter}
         onQuickFeed={onQuickFeed}
         onZoomOut={() => void zoomOut({ duration: 200 })}
         onZoomTo100={() => void zoomTo(1, { duration: 220 })}
@@ -477,6 +489,8 @@ export function CanvasView({
         onFitView={() => fitVisibleArea(180)}
         onZoomTo100={() => void zoomTo(1, { duration: 140 })}
       />
+
+      <SubCanvasDialog />
     </div>
   )
 }

@@ -12,7 +12,9 @@ import type {
 } from '@shared/types'
 import {
   buildUpdateCheckFromRelease,
+  parseGithubExpandedAssetsHtml,
   parseGithubRepoSlug,
+  parseGithubWebLatestJson,
   type GithubReleaseRaw
 } from '@shared/updater'
 import { assertInsideWorkspace, sanitizeEntryName } from './fs'
@@ -51,10 +53,115 @@ export class UpdaterService {
     return path.join(app.getPath('userData'), 'updates')
   }
 
+  private async fetchLatestReleaseViaWeb(
+    meta: AppMetaInfo,
+    checkedAt: number
+  ): Promise<UpdateCheckResult> {
+    const latestUrl = `https://github.com/${meta.repoSlug}/releases/latest`
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS)
+
+    let release: GithubReleaseRaw | null = null
+    try {
+      const res = await net.fetch(latestUrl, {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': `Workhome/${meta.version}`
+        },
+        signal: controller.signal
+      })
+
+      if (res.status === 404) {
+        return {
+          status: 'no-release',
+          currentVersion: meta.version,
+          repoSlug: meta.repoSlug,
+          checkedAt,
+          message: 'This GitHub repository has no published release yet'
+        }
+      }
+
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`)
+      }
+
+      const redirectedToReleasesList = /\/releases\/?(?:[?#].*)?$/i.test(res.url || '')
+      const rawText = await res.text()
+      let parsedJson: unknown
+      try {
+        parsedJson = JSON.parse(rawText)
+      } catch {
+        if (redirectedToReleasesList) {
+          return {
+            status: 'no-release',
+            currentVersion: meta.version,
+            repoSlug: meta.repoSlug,
+            checkedAt,
+            message: 'This GitHub repository has no published release yet'
+          }
+        }
+        throw new Error('Unexpected non-JSON response from GitHub web')
+      }
+
+      release = parseGithubWebLatestJson(parsedJson, meta.repoSlug)
+      if (!release || !release.tag_name) {
+        if (redirectedToReleasesList) {
+          return {
+            status: 'no-release',
+            currentVersion: meta.version,
+            repoSlug: meta.repoSlug,
+            checkedAt,
+            message: 'This GitHub repository has no published release yet'
+          }
+        }
+        throw new Error('Unexpected GitHub web release payload (missing tag_name)')
+      }
+    } finally {
+      clearTimeout(timer)
+    }
+
+    const tagName = release.tag_name!
+    const assetsUrl = `https://github.com/${meta.repoSlug}/releases/expanded_assets/${encodeURIComponent(tagName)}`
+    const assetsController = new AbortController()
+    const assetsTimer = setTimeout(() => assetsController.abort(), CHECK_TIMEOUT_MS)
+    try {
+      const assetsRes = await net.fetch(assetsUrl, {
+        headers: {
+          Accept: 'text/html',
+          'User-Agent': `Workhome/${meta.version}`
+        },
+        signal: assetsController.signal
+      })
+      if (assetsRes.ok) {
+        const html = await assetsRes.text()
+        const assets = parseGithubExpandedAssetsHtml(html, meta.repoSlug, tagName)
+        if (assets.length > 0) {
+          release = { ...release, assets }
+        }
+      }
+    } catch {
+      // Best-effort: still return the release with assets: [] so the user can open the release page
+    } finally {
+      clearTimeout(assetsTimer)
+    }
+
+    return buildUpdateCheckFromRelease(
+      release,
+      meta.version,
+      meta.repoSlug,
+      meta.platform,
+      meta.arch,
+      checkedAt
+    )
+  }
+
   async checkForUpdates(): Promise<UpdateCheckResult> {
     const meta = this.getAppMeta()
     const checkedAt = Date.now()
     const apiUrl = `https://api.github.com/repos/${meta.repoSlug}/releases/latest`
+
+    let primaryError = ''
+    let wasRateLimited = false
 
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS)
@@ -78,48 +185,52 @@ export class UpdaterService {
         }
       }
 
+      if (res.ok) {
+        const raw = (await res.json()) as GithubReleaseRaw
+        return buildUpdateCheckFromRelease(
+          raw,
+          meta.version,
+          meta.repoSlug,
+          meta.platform,
+          meta.arch,
+          checkedAt
+        )
+      }
+
       if (res.status === 403 || res.status === 429) {
-        return {
-          status: 'error',
-          currentVersion: meta.version,
-          repoSlug: meta.repoSlug,
-          checkedAt,
-          message: 'GitHub API rate limit hit — retry later or open the release page directly'
-        }
+        wasRateLimited = true
+        primaryError = 'GitHub API rate limit hit'
+      } else {
+        primaryError = `Update check failed (HTTP ${res.status})`
       }
-
-      if (!res.ok) {
-        return {
-          status: 'error',
-          currentVersion: meta.version,
-          repoSlug: meta.repoSlug,
-          checkedAt,
-          message: `Update check failed (HTTP ${res.status})`
-        }
-      }
-
-      const raw = (await res.json()) as GithubReleaseRaw
-      return buildUpdateCheckFromRelease(
-        raw,
-        meta.version,
-        meta.repoSlug,
-        meta.platform,
-        meta.arch,
-        checkedAt
-      )
     } catch (err) {
       const isAbort = err instanceof Error && err.name === 'AbortError'
+      primaryError = isAbort
+        ? 'Timed out connecting to GitHub — check your network or proxy settings'
+        : `Update check failed: ${err instanceof Error ? err.message : String(err)}`
+    } finally {
+      clearTimeout(timer)
+    }
+
+    try {
+      return await this.fetchLatestReleaseViaWeb(meta, checkedAt)
+    } catch (fallbackErr) {
+      const isAbort = fallbackErr instanceof Error && fallbackErr.name === 'AbortError'
+      const fallbackDetail = isAbort
+        ? 'timed out'
+        : fallbackErr instanceof Error
+          ? fallbackErr.message
+          : String(fallbackErr)
+
       return {
         status: 'error',
         currentVersion: meta.version,
         repoSlug: meta.repoSlug,
         checkedAt,
-        message: isAbort
-          ? 'Timed out connecting to GitHub — check your network or proxy settings'
-          : `Update check failed: ${err instanceof Error ? err.message : String(err)}`
+        message: wasRateLimited
+          ? `GitHub API rate limit hit and web fallback failed (${fallbackDetail}) — retry later or open the release page directly`
+          : `${primaryError} (web fallback failed: ${fallbackDetail})`
       }
-    } finally {
-      clearTimeout(timer)
     }
   }
 

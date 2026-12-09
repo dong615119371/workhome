@@ -24,13 +24,20 @@ import { BrowserPane } from './BrowserPane'
 import { CompilePreviewPane } from './CompilePreviewPane'
 import { GitReviewPane } from './GitReviewPane'
 import { Tooltip } from '../ui/primitives'
+import { isImeEvent } from '@/lib/ime'
+import { resolveEffectiveFeedTerminalId } from '@/lib/compileFeed'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
 
+export interface RightDockFeedResult {
+  fed: boolean
+  tabId: string | null
+}
+
 export interface RightDockHandle {
-  /** Returns `true` when fed into an existing terminal, `false` when a new tab had to be spawned. */
-  feedText: (text: string, submit?: boolean) => boolean
-  injectRaw: (text: string) => void
+  /** Returns `{ fed: true, tabId }` when fed into an existing terminal, `{ fed: false, tabId: null }` when a new tab had to be spawned. */
+  feedText: (text: string, submit?: boolean, preferredTabId?: string | null) => RightDockFeedResult
+  injectRaw: (text: string, preferredTabId?: string | null) => void
   restartActiveTerminal: () => void
 }
 
@@ -75,6 +82,7 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
     const openNewRightTab = useWorkbenchStore((s) => s.openNewRightTab)
     const openRightFeatureTab = useWorkbenchStore((s) => s.openRightFeatureTab)
     const updateRightTab = useWorkbenchStore((s) => s.updateRightTab)
+    const renameRightTab = useWorkbenchStore((s) => s.renameRightTab)
     const closeRightTab = useWorkbenchStore((s) => s.closeRightTab)
     const closeOtherRightTabs = useWorkbenchStore((s) => s.closeOtherRightTabs)
     const closeAllRightTabs = useWorkbenchStore((s) => s.closeAllRightTabs)
@@ -84,6 +92,34 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
     const showToast = useWorkbenchStore((s) => s.showToast)
 
     const terminalRefs = React.useRef<Map<string, TerminalPaneHandle>>(new Map())
+    const [renamingTabId, setRenamingTabId] = React.useState<string | null>(null)
+    const [renameDraft, setRenameDraft] = React.useState('')
+    const renameComposingRef = React.useRef(false)
+    const renameInputRef = React.useRef<HTMLInputElement>(null)
+    const skipMenuCloseFocusRef = React.useRef(false)
+
+    const beginRenameTab = React.useCallback(
+      (tab: RightTab) => {
+        if (tab.type !== 'terminal') return
+        skipMenuCloseFocusRef.current = true
+        setRenamingTabId(tab.id)
+        setRenameDraft(tabLabel(tab))
+        setTimeout(() => {
+          renameInputRef.current?.focus()
+          renameInputRef.current?.select()
+        }, 20)
+      },
+      [tabLabel]
+    )
+
+    const commitRenameTab = React.useCallback(() => {
+      if (!renamingTabId) return
+      const trimmed = renameDraft.trim()
+      if (trimmed) {
+        renameRightTab(renamingTabId, trimmed)
+      }
+      setRenamingTabId(null)
+    }, [renameDraft, renameRightTab, renamingTabId])
 
     React.useEffect(() => {
       return window.workbench.onBrowserOpenTab((url) => {
@@ -91,39 +127,48 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
       })
     }, [openRightFeatureTab])
 
-    const resolveTargetTerminal = React.useCallback((): {
-      tabId: string
-      handle: TerminalPaneHandle
-    } | null => {
-      const s = useWorkbenchStore.getState()
-      const candidates = [
-        s.activeRightTabId,
-        s.lastActiveTerminalTabId,
-        ...s.rightTabs.filter((t) => t.type === 'terminal').map((t) => t.id)
-      ].filter((id): id is string => Boolean(id))
+    const resolveTargetTerminal = React.useCallback(
+      (
+        preferredTabId?: string | null
+      ): {
+        tabId: string
+        handle: TerminalPaneHandle
+      } | null => {
+        const s = useWorkbenchStore.getState()
+        const effective = resolveEffectiveFeedTerminalId(s)
+        const candidates = [
+          preferredTabId,
+          effective,
+          s.activeRightTabId,
+          s.lastActiveTerminalTabId,
+          ...s.rightTabs.filter((t) => t.type === 'terminal').map((t) => t.id)
+        ].filter((id): id is string => Boolean(id))
 
-      for (const id of candidates) {
-        const h = terminalRefs.current.get(id)
-        if (h) return { tabId: id, handle: h }
-      }
-      return null
-    }, [])
+        for (const id of candidates) {
+          const h = terminalRefs.current.get(id)
+          if (h) return { tabId: id, handle: h }
+        }
+        return null
+      },
+      []
+    )
 
     React.useImperativeHandle(
       ref,
       () => ({
-        feedText: (text: string, submit = true): boolean => {
-          const target = resolveTargetTerminal()
+        feedText: (text: string, submit = true, preferredTabId?: string | null): RightDockFeedResult => {
+          const target = resolveTargetTerminal(preferredTabId)
           if (!target) {
             openRightFeatureTab('terminal')
             showToast(t('dock.toast.newTerminalFeed'))
-            return false
+            return { fed: false, tabId: null }
           }
           setActiveRightTab(target.tabId)
-          return target.handle.feedText(text, submit)
+          const fed = target.handle.feedText(text, submit)
+          return { fed, tabId: fed ? target.tabId : null }
         },
-        injectRaw: (text: string) => {
-          const target = resolveTargetTerminal()
+        injectRaw: (text: string, preferredTabId?: string | null) => {
+          const target = resolveTargetTerminal(preferredTabId)
           if (!target) {
             openRightFeatureTab('terminal')
             showToast(t('dock.toast.newTerminalInsert'))
@@ -198,13 +243,23 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
                   <ContextMenu.Trigger asChild>
                     <div
                       onClick={() => setActiveRightTab(tab.id)}
+                      onDoubleClick={(e) => {
+                        if (tab.type === 'terminal') {
+                          e.stopPropagation()
+                          beginRenameTab(tab)
+                        }
+                      }}
                       onMouseDown={(e) => {
                         if (e.button === 1) {
                           e.preventDefault()
                           closeRightTab(tab.id)
                         }
                       }}
-                      title={tabLabel(tab)}
+                      title={
+                        tab.type === 'terminal'
+                          ? `${tabLabel(tab)} (${t('dock.tab.renameTip')})`
+                          : tabLabel(tab)
+                      }
                       className={cn(
                         'group flex h-5.5 max-w-[144px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 text-[11px] transition-colors',
                         active
@@ -217,7 +272,35 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
                       )}
                     >
                       {getTabIcon(tab.type)}
-                      <span className="truncate">{tabLabel(tab)}</span>
+                      {renamingTabId === tab.id ? (
+                        <input
+                          ref={renameInputRef}
+                          type="text"
+                          value={renameDraft}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          onBlur={commitRenameTab}
+                          onCompositionStart={() => {
+                            renameComposingRef.current = true
+                          }}
+                          onCompositionEnd={() => {
+                            renameComposingRef.current = false
+                          }}
+                          onKeyDown={(e) => {
+                            if (isImeEvent(e, renameComposingRef.current)) return
+                            if (e.key === 'Enter') {
+                              e.preventDefault()
+                              commitRenameTab()
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault()
+                              setRenamingTabId(null)
+                            }
+                          }}
+                          className="w-20 rounded bg-black/25 px-1 py-0 text-[11px] text-inherit outline-none ring-1 ring-[var(--border-focus)]"
+                        />
+                      ) : (
+                        <span className="truncate">{tabLabel(tab)}</span>
+                      )}
                       <button
                         type="button"
                         aria-label={t('dock.closeTabAria', { name: tabLabel(tab) })}
@@ -235,7 +318,26 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
                     </div>
                   </ContextMenu.Trigger>
                   <ContextMenu.Portal>
-                    <ContextMenu.Content className="wb-popover-in z-50 w-max min-w-[148px] rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 text-xs text-[var(--text-primary)] shadow-lg">
+                    <ContextMenu.Content
+                      onCloseAutoFocus={(e) => {
+                        if (skipMenuCloseFocusRef.current) {
+                          skipMenuCloseFocusRef.current = false
+                          e.preventDefault()
+                        }
+                      }}
+                      className="wb-popover-in z-50 w-max min-w-[148px] rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 text-xs text-[var(--text-primary)] shadow-lg"
+                    >
+                      {tab.type === 'terminal' && (
+                        <>
+                          <ContextMenu.Item
+                            onSelect={() => beginRenameTab(tab)}
+                            className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
+                          >
+                            <span>{t('dock.menu.renameTab')}</span>
+                          </ContextMenu.Item>
+                          <ContextMenu.Separator className="my-1 h-px bg-[var(--border-subtle)]" />
+                        </>
+                      )}
                       <ContextMenu.Item
                         onSelect={() => closeRightTab(tab.id)}
                         className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
@@ -351,6 +453,10 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
                     onQuickFeed={onQuickFeed}
                     onOpenCompilePreview={() => openRightFeatureTab('compile')}
                     onShellChange={(shellName) => {
+                      const liveTab = useWorkbenchStore
+                        .getState()
+                        .rightTabs.find((rt) => rt.id === tab.id)
+                      if (liveTab?.type === 'terminal' && liveTab.customTitle) return
                       updateRightTab(tab.id, {
                         title: shellName || t('terminal.defaultName'),
                         titleKey: undefined

@@ -3,7 +3,9 @@ import type { CanvasDoc } from '@shared/types'
 import {
   computeCanvasBounds,
   computeVisibleFitViewport,
-  layoutSubgraph
+  layoutSubgraph,
+  nodeToRectBox,
+  rectsOverlap
 } from '@shared/canvasLayout'
 import { appendCardToDoc, appendSubgraphToDoc } from '@shared/canvasMutation'
 
@@ -158,6 +160,92 @@ describe('canvasLayout & canvasMutation', () => {
     // Must step down to avoid overlapping C2 at (400, 80)
     expect(res.card.y).toBeGreaterThan(210)
     expect(res.nextDoc.nodes.slice(0, 2)).toEqual(base.nodes)
+  })
+
+  it('relocates explicit-coordinate cards that overlap existing cards while keeping non-overlapping explicit coords', () => {
+    const base = makeHumanDoc()
+    // C1 occupies x=60..320, y=80..210; C2 occupies x=400..660, y=80..210 (maxX=660, minY=80)
+    const oldBounds = computeCanvasBounds(base.nodes)
+    const existingBoxes = base.nodes.map(nodeToRectBox)
+
+    const res = appendSubgraphToDoc(
+      base,
+      {
+        cards: [
+          // Auto-placed card lands at (bounds.maxX + 200, bounds.minY) = (860, 80)
+          { ref: 'auto', title: '自动排版卡片', body: '默认落右侧安全区' },
+          // Directly overlaps C1 -> must be relocated to right safe zone without overlapping `auto`
+          { ref: 'overlap1', title: '重叠显式卡片 1', x: 80, y: 90 },
+          // Violates 24px clearance margin below C1 (210 + 15 = 225 < 234) -> must be relocated and stacked
+          { ref: 'overlap2', title: '边界不足 24px', x: 60, y: 225 },
+          // Exact 24px clearance below C1 (210 + 24 = 234) -> must stay untouched
+          { ref: 'exactClear', title: '精确 24px 间距', x: 60, y: 234 },
+          // Far below existing cards -> must stay untouched
+          { ref: 'farClear', title: '远端显式卡片', x: 100, y: 520 }
+        ]
+      },
+      { gap: 200 }
+    )
+
+    // Pre-existing human cards & edges remain byte-for-byte untouched
+    expect(res.nextDoc.nodes.slice(0, 2)).toEqual(base.nodes)
+    expect(res.nextDoc.edges.slice(0, 1)).toEqual(base.edges)
+
+    const byRef = new Map(res.addedCards.map((c) => [c.ref!, c]))
+    const auto = byRef.get('auto')!
+    const overlap1 = byRef.get('overlap1')!
+    const overlap2 = byRef.get('overlap2')!
+    const exactClear = byRef.get('exactClear')!
+    const farClear = byRef.get('farClear')!
+
+    // Non-overlapping explicit coordinates remain untouched
+    expect({ x: exactClear.x, y: exactClear.y }).toEqual({ x: 60, y: 234 })
+    expect({ x: farClear.x, y: farClear.y }).toEqual({ x: 100, y: 520 })
+
+    // Overlapping explicit coordinates are relocated to safe right-hand zone (>= maxX + gap)
+    expect(overlap1.x).toBe(oldBounds.maxX + 200)
+    expect(overlap2.x).toBe(oldBounds.maxX + 200)
+
+    // Every newly added card has >= 24px clearance from every existing node
+    for (const added of res.addedCards) {
+      for (const existing of existingBoxes) {
+        expect(rectsOverlap(added, existing, 24)).toBe(false)
+      }
+    }
+
+    // Relocated cards do not overlap each other or the auto-placed card in the safe zone
+    expect(rectsOverlap(overlap1, auto, 24)).toBe(false)
+    expect(rectsOverlap(overlap2, auto, 24)).toBe(false)
+    expect(rectsOverlap(overlap1, overlap2, 24)).toBe(false)
+    expect(overlap2.y).toBeGreaterThanOrEqual(overlap1.y + overlap1.height + 24)
+  })
+
+  it('also checks group nodes when relocating overlapping explicit coordinates', () => {
+    const docWithGroup: CanvasDoc = {
+      'x-wb': { version: 1, nextCid: 1 },
+      nodes: [
+        {
+          id: 'grp-1',
+          type: 'group',
+          label: 'Existing Group',
+          x: 0,
+          y: 0,
+          width: 500,
+          height: 300
+        }
+      ],
+      edges: []
+    }
+
+    const res = appendSubgraphToDoc(
+      docWithGroup,
+      { cards: [{ ref: 'a', title: 'Inside Group', x: 40, y: 40 }] },
+      { gap: 180 }
+    )
+
+    expect(res.nextDoc.nodes.slice(0, 1)).toEqual(docWithGroup.nodes)
+    expect(res.addedCards[0].x).toBe(500 + 180)
+    expect(rectsOverlap(res.addedCards[0], nodeToRectBox(docWithGroup.nodes[0]), 24)).toBe(false)
   })
 
   it('computeVisibleFitViewport centers graph inside unobscured strip between left and right overlays', () => {

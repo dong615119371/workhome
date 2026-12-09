@@ -6,8 +6,10 @@ import {
   ClipboardPaste,
   Copy,
   CopyPlus,
+  ExternalLink,
   Eye,
   FolderPlus,
+  FolderTree,
   Hash,
   Maximize2,
   Pencil,
@@ -48,10 +50,11 @@ export function CanvasContextMenu({
   const edges = useWorkbenchStore((s) => s.edges)
   const hasClipboard = useWorkbenchStore((s) => s.clipboardCard !== null)
   const selectedCount = useWorkbenchStore((s) => s.nodes.filter((n) => n.selected).length)
-  const canvases = useWorkbenchStore((s) => s.canvases)
 
   const addCardAt = useWorkbenchStore((s) => s.addCardAt)
-  const createSubCanvasLinkCard = useWorkbenchStore((s) => s.createSubCanvasLinkCard)
+  const openLinkedCanvas = useWorkbenchStore((s) => s.openLinkedCanvas)
+  const unlinkSubCanvasFromCard = useWorkbenchStore((s) => s.unlinkSubCanvasFromCard)
+  const setSubCanvasDialogTarget = useWorkbenchStore((s) => s.setSubCanvasDialogTarget)
   const updateCardData = useWorkbenchStore((s) => s.updateCardData)
   const deleteNode = useWorkbenchStore((s) => s.deleteNode)
   const disconnectNode = useWorkbenchStore((s) => s.disconnectNode)
@@ -117,14 +120,14 @@ export function CanvasContextMenu({
           />
           <MenuItem
             icon={<FolderPlus className="h-3.5 w-3.5" />}
-            label={t('canvas.menu.newSubCanvas')}
+            label={t('canvas.menu.subCanvasHere')}
             onClick={() =>
               runMenuAction(() =>
-                createSubCanvasLinkCard(
-                  target.flowX - 130,
-                  target.flowY - 44,
-                  t('canvas.subCanvasDefault', { count: canvases.length + 1 })
-                )
+                setSubCanvasDialogTarget({
+                  mode: 'create-at',
+                  x: target.flowX - 130,
+                  y: target.flowY - 44
+                })
               )
             }
           />
@@ -213,6 +216,42 @@ export function CanvasContextMenu({
             label={t('canvas.menu.cloneCard')}
             onClick={() => runMenuAction(() => duplicateNode(targetNode.id))}
           />
+          <MenuDivider />
+          {targetNode.data.linkedCanvasFile ? (
+            <>
+              <MenuItem
+                icon={<ExternalLink className="h-3.5 w-3.5" />}
+                label={t('canvas.menu.openSubCanvas')}
+                onClick={() =>
+                  runMenuAction(() => openLinkedCanvas(targetNode.data.linkedCanvasFile!))
+                }
+              />
+              <MenuItem
+                icon={<FolderTree className="h-3.5 w-3.5" />}
+                label={t('canvas.menu.changeSubCanvas')}
+                onClick={() =>
+                  runMenuAction(() =>
+                    setSubCanvasDialogTarget({ mode: 'attach-card', nodeId: targetNode.id })
+                  )
+                }
+              />
+              <MenuItem
+                icon={<Unlink className="h-3.5 w-3.5" />}
+                label={t('canvas.menu.unlinkSubCanvas')}
+                onClick={() => runMenuAction(() => unlinkSubCanvasFromCard(targetNode.id))}
+              />
+            </>
+          ) : (
+            <MenuItem
+              icon={<FolderTree className="h-3.5 w-3.5" />}
+              label={t('canvas.menu.linkSubCanvas')}
+              onClick={() =>
+                runMenuAction(() =>
+                  setSubCanvasDialogTarget({ mode: 'attach-card', nodeId: targetNode.id })
+                )
+              }
+            />
+          )}
           {selectedCount > 0 && (
             <MenuItem
               icon={<Send className="h-3.5 w-3.5" />}

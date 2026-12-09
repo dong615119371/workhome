@@ -1,9 +1,10 @@
 import * as React from 'react'
 import { useStore } from '@xyflow/react'
-import { Maximize2, Minus, Plus, Redo2, Send, Undo2 } from 'lucide-react'
+import { FolderTree, Maximize2, Minus, Plus, Redo2, Send, Undo2 } from 'lucide-react'
 import type { FeedScopeMode } from '@shared/types'
 import { Tooltip } from '../ui/primitives'
-import { useWorkbenchStore } from '@/store/workbenchStore'
+import { useWorkbenchStore, type RightTab } from '@/store/workbenchStore'
+import { resolveEffectiveFeedTerminalId } from '@/lib/compileFeed'
 import { useT } from '@/lib/i18n'
 
 const zoomPercentSelector = (s: { transform: [number, number, number] }): number =>
@@ -13,6 +14,7 @@ interface CanvasFloatingToolbarProps {
   insetLeft?: number
   insetRight?: number
   onAddCardAtCenter: () => void
+  onOpenSubCanvasDialog: () => void
   onQuickFeed: (scope?: FeedScopeMode) => Promise<void>
   onZoomOut: () => void
   onZoomTo100: () => void
@@ -24,6 +26,7 @@ export function CanvasFloatingToolbar({
   insetLeft = 0,
   insetRight = 0,
   onAddCardAtCenter,
+  onOpenSubCanvasDialog,
   onQuickFeed,
   onZoomOut,
   onZoomTo100,
@@ -34,9 +37,28 @@ export function CanvasFloatingToolbar({
   const canUndo = useWorkbenchStore((s) => s.past.length > 0)
   const canRedo = useWorkbenchStore((s) => s.future.length > 0)
   const selectedCount = useWorkbenchStore((s) => s.nodes.filter((n) => n.selected).length)
+  const rightTabs = useWorkbenchStore((s) => s.rightTabs)
+  const activeRightTabId = useWorkbenchStore((s) => s.activeRightTabId)
+  const lastActiveTerminalTabId = useWorkbenchStore((s) => s.lastActiveTerminalTabId)
+  const feedTargetTerminalTabId = useWorkbenchStore((s) => s.feedTargetTerminalTabId)
+  const setFeedTargetTerminalTabId = useWorkbenchStore((s) => s.setFeedTargetTerminalTabId)
   const undo = useWorkbenchStore((s) => s.undo)
   const redo = useWorkbenchStore((s) => s.redo)
   const zoomPercent = useStore(zoomPercentSelector)
+
+  const terminalTabs = React.useMemo(
+    () => rightTabs.filter((tab) => tab.type === 'terminal'),
+    [rightTabs]
+  )
+  const effectiveTargetId = resolveEffectiveFeedTerminalId({
+    rightTabs,
+    activeRightTabId,
+    lastActiveTerminalTabId,
+    feedTargetTerminalTabId
+  })
+  const tabLabel = (tab: RightTab): string =>
+    tab.titleKey ? t(tab.titleKey, tab.titleParams) : tab.title
+  const effectiveTargetTab = terminalTabs.find((tab) => tab.id === effectiveTargetId)
 
   const centerOffsetPx = Math.round((insetLeft - insetRight) / 2)
 
@@ -56,6 +78,17 @@ export function CanvasFloatingToolbar({
         </button>
       </Tooltip>
 
+      <Tooltip content={t('canvas.toolbar.subCanvasTip')} side="top">
+        <button
+          type="button"
+          onClick={onOpenSubCanvasDialog}
+          aria-label={t('canvas.toolbar.aria.subCanvas')}
+          className="flex h-6.5 w-6.5 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+        >
+          <FolderTree className="h-3.5 w-3.5" />
+        </button>
+      </Tooltip>
+
       {selectedCount > 0 && (
         <Tooltip
           content={t('canvas.toolbar.feedSelectedTip', { count: selectedCount })}
@@ -70,6 +103,22 @@ export function CanvasFloatingToolbar({
             <span>{t('canvas.toolbar.feedSelected', { count: selectedCount })}</span>
           </button>
         </Tooltip>
+      )}
+
+      {terminalTabs.length >= 2 && effectiveTargetTab && (
+        <select
+          aria-label={t('preview.feedTargetTitle')}
+          title={t('canvas.toolbar.feedTargetTitle', { name: tabLabel(effectiveTargetTab) })}
+          value={effectiveTargetTab.id}
+          onChange={(e) => setFeedTargetTerminalTabId(e.target.value)}
+          className="h-6.5 max-w-[116px] shrink-0 cursor-pointer truncate rounded-full border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2 text-[10.5px] font-medium text-[var(--text-secondary)] focus:border-[var(--border-focus)] focus:outline-none"
+        >
+          {terminalTabs.map((tab) => (
+            <option key={tab.id} value={tab.id}>
+              → {tabLabel(tab)}
+            </option>
+          ))}
+        </select>
       )}
 
       <div className="mx-0.5 h-4 w-px shrink-0 bg-[var(--border-subtle)]" />

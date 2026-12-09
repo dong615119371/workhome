@@ -32,6 +32,7 @@ import {
   saveCanvasFile,
   writeCompiledMarkdown
 } from '../main/fs'
+import { withFileLockSync } from '../main/fs/pathGuard'
 import { getBoolFlag, getNumberFlag, getStringFlag, parseArgv } from './argParser'
 import {
   buildGuideText,
@@ -604,13 +605,19 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
             'Provide the cards and edges JSON to append via --stdin, --file <path>, or --data <json> (see `workhome schema` for the format)'
           )
         }
-        const baseDoc = readCanvasFile(canvasPath, workspaceFolder)
-        const applied = appendSubgraphToDoc(baseDoc, batch, {
-          cidPrefix: getStringFlag(parsed.flags, 'prefix'),
-          direction: parseLayoutDirection(getStringFlag(parsed.flags, 'layout')),
-          gap: getNumberFlag(parsed.flags, 'gap') ?? 180
+        const cidPrefix = getStringFlag(parsed.flags, 'prefix')
+        const direction = parseLayoutDirection(getStringFlag(parsed.flags, 'layout'))
+        const gap = getNumberFlag(parsed.flags, 'gap') ?? 180
+        const applied = withFileLockSync(canvasPath, () => {
+          const baseDoc = readCanvasFile(canvasPath, workspaceFolder)
+          const next = appendSubgraphToDoc(baseDoc, batch, {
+            cidPrefix,
+            direction,
+            gap
+          })
+          saveCanvasFile(canvasPath, next.nextDoc, workspaceFolder)
+          return next
         })
-        saveCanvasFile(canvasPath, applied.nextDoc, workspaceFolder)
         const payload = {
           ok: true,
           action: 'canvas.propose',
@@ -641,9 +648,9 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         getStringFlag(parsed.flags, 'canvas'),
         env
       )
-      const doc = readCanvasFile(canvasPath, workspaceFolder)
 
       if (action === 'list') {
+        const doc = readCanvasFile(canvasPath, workspaceFolder)
         const filterColor = getStringFlag(parsed.flags, 'color')
         const filterPrefix = getStringFlag(parsed.flags, 'prefix')?.toUpperCase()
         if (filterColor) validateCardColor(filterColor)
@@ -670,6 +677,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
       }
 
       if (action === 'get') {
+        const doc = readCanvasFile(canvasPath, workspaceFolder)
         const ref = rest[0]
         if (!ref) throw new Error('Missing card CID or node ID: workhome card get <cid|id>')
         const node = resolveNodeByRef(doc.nodes ?? [], ref)
@@ -701,7 +709,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         const title = getStringFlag(parsed.flags, 'title') ?? ''
         const body = getStringFlag(parsed.flags, 'body') ?? ''
         const color = validateCardColor(getStringFlag(parsed.flags, 'color'))
-        const res = appendCardToDoc(doc, {
+        const cardInput = {
           title,
           body,
           cid: getStringFlag(parsed.flags, 'cid'),
@@ -714,8 +722,13 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
           width: getNumberFlag(parsed.flags, 'width'),
           height: getNumberFlag(parsed.flags, 'height'),
           near: getStringFlag(parsed.flags, 'near')
+        }
+        const res = withFileLockSync(canvasPath, () => {
+          const doc = readCanvasFile(canvasPath, workspaceFolder)
+          const next = appendCardToDoc(doc, cardInput)
+          saveCanvasFile(canvasPath, next.nextDoc, workspaceFolder)
+          return next
         })
-        saveCanvasFile(canvasPath, res.nextDoc, workspaceFolder)
         const payload = { ok: true, action: 'card.add', canvasPath, card: res.card }
         const text = `Added card [${res.card.cid}] ${res.card.title} (${res.card.color}) @ (${res.card.x}, ${res.card.y})`
         return { exitCode: 0, stdout: formatOut(payload, asJson, text), stderr: '' }
@@ -730,9 +743,9 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         getStringFlag(parsed.flags, 'canvas'),
         env
       )
-      const doc = readCanvasFile(canvasPath, workspaceFolder)
 
       if (action === 'list') {
+        const doc = readCanvasFile(canvasPath, workspaceFolder)
         const nodeFilter = getStringFlag(parsed.flags, 'node')
         let targetNode: CanvasNodeRaw | undefined
         if (nodeFilter) {
@@ -775,7 +788,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         if (!from || !to) {
           throw new Error('Missing edge endpoints: workhome edge add --from <cid> --to <cid>')
         }
-        const res = appendEdgeToDoc(doc, {
+        const edgeInput = {
           from,
           to,
           label: getStringFlag(parsed.flags, 'label'),
@@ -783,10 +796,15 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
           pattern: validateEdgePattern(getStringFlag(parsed.flags, 'pattern')),
           fromSide: validateCanvasSide(getStringFlag(parsed.flags, 'from-side')),
           toSide: validateCanvasSide(getStringFlag(parsed.flags, 'to-side'))
-        })
-        if (!res.skipped) {
-          saveCanvasFile(canvasPath, res.nextDoc, workspaceFolder)
         }
+        const res = withFileLockSync(canvasPath, () => {
+          const doc = readCanvasFile(canvasPath, workspaceFolder)
+          const next = appendEdgeToDoc(doc, edgeInput)
+          if (!next.skipped) {
+            saveCanvasFile(canvasPath, next.nextDoc, workspaceFolder)
+          }
+          return next
+        })
         const payload = {
           ok: true,
           action: 'edge.add',
