@@ -3,69 +3,54 @@ import {
   type ThemeMode,
   type WorkbenchSettings
 } from '@shared/types'
+import {
+  STORAGE_KEYS,
+  readLocalBool,
+  readLocalJson,
+  readLocalString,
+  writeLocalBool,
+  writeLocalJson,
+  writeLocalString
+} from '@/lib/storage'
 import type { UiSettingsSlice, WorkbenchSliceCreator } from '../types'
 import { tIn } from '../i18n'
 
 function loadSettings(): WorkbenchSettings {
-  try {
-    const raw = localStorage.getItem('wb-settings-v1')
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<WorkbenchSettings>
-      const migratedGridMode =
-        parsed.gridSnapMode ??
-        (typeof parsed.snapToGrid === 'boolean'
-          ? parsed.snapToGrid
-            ? 'live'
-            : 'off'
-          : DEFAULT_WORKBENCH_SETTINGS.gridSnapMode)
-      return {
-        ...DEFAULT_WORKBENCH_SETTINGS,
-        ...parsed,
-        gridSnapMode: migratedGridMode,
-        snapToGrid: migratedGridMode !== 'off'
-      }
+  const parsed = readLocalJson<Partial<WorkbenchSettings>>(STORAGE_KEYS.global.settings)
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const migratedGridMode =
+      parsed.gridSnapMode ??
+      (typeof parsed.snapToGrid === 'boolean'
+        ? parsed.snapToGrid
+          ? 'live'
+          : 'off'
+        : DEFAULT_WORKBENCH_SETTINGS.gridSnapMode)
+    return {
+      ...DEFAULT_WORKBENCH_SETTINGS,
+      ...parsed,
+      gridSnapMode: migratedGridMode,
+      snapToGrid: migratedGridMode !== 'off'
     }
-  } catch {
-    // ignore
   }
   return { ...DEFAULT_WORKBENCH_SETTINGS }
 }
 
 function persistSettings(next: WorkbenchSettings): void {
-  try {
-    localStorage.setItem('wb-settings-v1', JSON.stringify(next))
-  } catch {
-    // ignore
-  }
-}
-
-function getInitialBool(key: string, fallback: boolean): boolean {
-  try {
-    const raw = localStorage.getItem(key)
-    if (raw === 'true') return true
-    if (raw === 'false') return false
-  } catch {
-    // ignore
-  }
-  return fallback
+  writeLocalJson(STORAGE_KEYS.global.settings, next)
 }
 
 function getInitialTheme(): ThemeMode {
-  try {
-    const saved = localStorage.getItem('wb-theme')
-    if (saved === 'paper' || saved === 'graphite') return saved
-  } catch {
-    // ignore
-  }
+  const saved = readLocalString(STORAGE_KEYS.global.theme)
+  if (saved === 'paper' || saved === 'graphite') return saved
   return 'paper'
 }
 
 export const createUiSettingsSlice: WorkbenchSliceCreator<UiSettingsSlice> = (set, get) => ({
   theme: getInitialTheme(),
   settings: loadSettings(),
-  sidebarOpen: getInitialBool('wb-sidebar-open', true),
-  rightDockOpen: getInitialBool('wb-rightdock-open', true),
-  rightDockMaximized: getInitialBool('wb-rightdock-max', false),
+  sidebarOpen: readLocalBool(STORAGE_KEYS.global.sidebarOpen, true),
+  rightDockOpen: readLocalBool(STORAGE_KEYS.global.rightDockOpen, true),
+  rightDockMaximized: readLocalBool(STORAGE_KEYS.global.rightDockMaximized, false),
   compileSheetOpen: false,
   commandPaletteOpen: false,
   settingsOpen: false,
@@ -83,11 +68,7 @@ export const createUiSettingsSlice: WorkbenchSliceCreator<UiSettingsSlice> = (se
 
   setTheme: (next) => {
     document.documentElement.setAttribute('data-theme', next)
-    try {
-      localStorage.setItem('wb-theme', next)
-    } catch {
-      // ignore
-    }
+    writeLocalString(STORAGE_KEYS.global.theme, next)
     set({ theme: next })
   },
 
@@ -107,30 +88,18 @@ export const createUiSettingsSlice: WorkbenchSliceCreator<UiSettingsSlice> = (se
   },
 
   setSidebarOpen: (open) => {
-    try {
-      localStorage.setItem('wb-sidebar-open', String(open))
-    } catch {
-      // ignore
-    }
+    writeLocalBool(STORAGE_KEYS.global.sidebarOpen, open)
     set({ sidebarOpen: open })
   },
 
   setRightDockOpen: (open) => {
-    try {
-      localStorage.setItem('wb-rightdock-open', String(open))
-    } catch {
-      // ignore
-    }
+    writeLocalBool(STORAGE_KEYS.global.rightDockOpen, open)
     set({ rightDockOpen: open })
   },
 
   setRightDockMaximized: (maximized) => {
-    try {
-      localStorage.setItem('wb-rightdock-max', String(maximized))
-      if (maximized) localStorage.setItem('wb-rightdock-open', 'true')
-    } catch {
-      // ignore
-    }
+    writeLocalBool(STORAGE_KEYS.global.rightDockMaximized, maximized)
+    if (maximized) writeLocalBool(STORAGE_KEYS.global.rightDockOpen, true)
     set((s) => ({
       rightDockMaximized: maximized,
       rightDockOpen: maximized ? true : s.rightDockOpen

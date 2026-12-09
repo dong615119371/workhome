@@ -2,6 +2,21 @@
 
 All notable changes to **Workhome（工作屋）** are documented in this file.
 
+## [0.4.1] - 2026-12-09
+
+### Highlights
+- **Card Handle Alignment & UI Polish**:
+  - Fixed double-offset misalignment on selected card resize corner handles (`.react-flow__resize-control.handle`) and all four circular connection handles (`CardNode.tsx`), restoring crisp border-centered alignment with subtle `2px` edge hover indicators over a generous `10px` hit zone.
+  - Reorganized the Settings dialog (`720×540`) into cohesive hairline-divided groups across all 5 tabs with unified controls and spacing.
+  - Streamlined the Compile Preview top header into a single compact row and refined sub-canvas link chips and breadcrumb bar to match the floating canvas toolbar aesthetic.
+- **Per-Tab Terminal Composer Geometry & Width Resize**:
+  - Each terminal tab now independently remembers its floating orb coordinates, expanded state, vertical bar offset, and custom bar width/position without resetting on tab switches or sharing one global position across tabs.
+  - Added left/right edge width-resize handles (`min 280px`, double-click to restore full width, 2D drag when narrowed) with non-destructive display clamping when the right dock narrows.
+- **Multi-Canvas Isolated Compiled Output & Persistence Architecture**:
+  - Compiled outputs now write to isolated per-canvas paths (`.workbench/out/<safeCanvas>.md`) while maintaining a backward-compatible `.workbench/out/latest.md` mirror and same-second history snapshot deduplication; linked `.canvas` file nodes emit `> [Sub-canvas: <file>]` markers and participate in incremental diff digests.
+  - Consolidated local persistence into a typed 3-tier registry (`src/renderer/src/lib/storage.ts`) preserving all existing user preference keys.
+  - Added a zero-dependency headless Electron visual regression screenshot runner (`scripts/visual-audit.mjs`) covering Paper and Graphite themes.
+
 ## [0.4.0] - 2026-12-09
 
 ### Highlights

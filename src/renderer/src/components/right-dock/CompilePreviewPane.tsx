@@ -4,7 +4,7 @@ import { compileCanvasDiffToMarkdown, compileCanvasToMarkdown } from '@shared/co
 import { type CompiledSnapshotItem, type FeedScopeMode } from '@shared/types'
 import { getLocalizedInjectionTemplates } from '@shared/i18n'
 import { useWorkbenchStore } from '@/store/workbenchStore'
-import { formatDiffSummary, toCompileOptions } from '@/lib/compileFeed'
+import { formatDiffSummary, normalizePathKey, toCompileOptions } from '@/lib/compileFeed'
 import { Button } from '../ui/primitives'
 import { useT, type MessageKey } from '@/lib/i18n'
 
@@ -52,7 +52,7 @@ export function CompilePreviewPane({
   const [showHistory, setShowHistory] = React.useState(false)
 
   const scope = settings.feedScopeMode
-  const pathKey = activeCanvasPath?.replace(/\//g, '\\').toLowerCase() ?? ''
+  const pathKey = activeCanvasPath ? normalizePathKey(activeCanvasPath) : ''
   const prevDoc = pathKey ? lastFedDocByCanvas[pathKey] : undefined
 
   const fullCompiled = React.useMemo(
@@ -141,69 +141,67 @@ export function CompilePreviewPane({
 
   return (
     <div className="flex h-full w-full flex-col bg-[var(--bg-card)] text-[var(--text-primary)]">
-      {/* Compact stats + history toggle */}
-      <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/50 px-3 text-[11px] text-[var(--text-muted)]">
-        <span className="truncate whitespace-nowrap">
-          {t('preview.stats', {
-            cards: fullCompiled.cardCount,
-            edges: fullCompiled.edgeCount,
-            topology:
-              fullCompiled.topology === 'dag'
-                ? t('preview.topology.dag')
-                : fullCompiled.topology === 'tree'
-                  ? t('preview.topology.tree')
-                  : t('preview.topology.empty')
-          })}
-          {fullCompiled.cycleEdgeCount > 0
-            ? t('preview.cycles', { count: fullCompiled.cycleEdgeCount })
-            : ''}
-        </span>
-        <button
-          type="button"
-          onClick={() => setShowHistory((v) => !v)}
-          className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-        >
-          <History className="h-3 w-3" />
-          <span>{showHistory ? t('preview.backLive') : t('preview.history')}</span>
-        </button>
-      </div>
-
-      {/* Compact 3-way feed scope selector */}
-      <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 text-[10.5px] text-[var(--text-muted)]">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="shrink-0 whitespace-nowrap">{t('preview.scopeLabel')}</span>
-          <div className="flex items-center gap-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-app)] p-0.5">
+      {/* Unified single-row header: scope switcher + compact stats + baseline reset + history */}
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/45 px-3 text-[11px] text-[var(--text-muted)]">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)] p-0.5">
             {FEED_SCOPE_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 title={t(opt.titleKey)}
                 onClick={() => updateSettings({ feedScopeMode: opt.id })}
-                className={`shrink-0 cursor-pointer whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] transition-colors ${
+                className={`shrink-0 cursor-pointer whitespace-nowrap rounded px-2 py-0.5 text-[10.5px] transition-colors ${
                   scope === opt.id
-                    ? 'bg-[var(--bg-muted)] font-medium text-[var(--text-primary)]'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                    ? 'bg-[var(--bg-card)] font-medium text-[var(--text-primary)] shadow-[0_1px_1px_rgba(0,0,0,0.04)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 {t(opt.labelKey)}
               </button>
             ))}
           </div>
+          <span className="truncate whitespace-nowrap text-[10.5px] text-[var(--text-muted)]">
+            {t('preview.stats', {
+              cards: fullCompiled.cardCount,
+              edges: fullCompiled.edgeCount,
+              topology:
+                fullCompiled.topology === 'dag'
+                  ? t('preview.topology.dag')
+                  : fullCompiled.topology === 'tree'
+                    ? t('preview.topology.tree')
+                    : t('preview.topology.empty')
+            })}
+            {fullCompiled.cycleEdgeCount > 0
+              ? t('preview.cycles', { count: fullCompiled.cycleEdgeCount })
+              : ''}
+          </span>
         </div>
-        {scope === 'diff' && prevDoc && (
+
+        <div className="flex shrink-0 items-center gap-1">
+          {scope === 'diff' && prevDoc && (
+            <button
+              type="button"
+              title={t('preview.resetBaselineTitle')}
+              onClick={() => activeCanvasPath && clearFedDoc(activeCanvasPath)}
+              className="shrink-0 cursor-pointer whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              {t('preview.resetBaseline')}
+            </button>
+          )}
           <button
             type="button"
-            title={t('preview.resetBaselineTitle')}
-            onClick={() => activeCanvasPath && clearFedDoc(activeCanvasPath)}
-            className="shrink-0 cursor-pointer whitespace-nowrap rounded px-1.5 py-0.5 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            onClick={() => setShowHistory((v) => !v)}
+            className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
-            {t('preview.resetBaseline')}
+            <History className="h-3 w-3" />
+            <span>{showHistory ? t('preview.backLive') : t('preview.history')}</span>
           </button>
-        )}
+        </div>
       </div>
 
       {preview.hint && (
-        <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/40 px-3 py-1 text-[10.5px] text-[var(--text-muted)]">
+        <div className="shrink-0 border-b border-[var(--border-subtle)]/75 bg-[var(--bg-app)]/60 px-3 py-1 text-[10.5px] text-[var(--text-muted)]">
           {preview.hint}
         </div>
       )}

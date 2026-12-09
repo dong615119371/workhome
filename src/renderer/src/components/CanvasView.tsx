@@ -417,7 +417,7 @@ export function CanvasView({
       {canvasBreadcrumbs.length > 0 && (
         <div
           style={{ left: insetLeft + 12 }}
-          className="pointer-events-auto absolute top-2.5 z-15 flex max-w-[62%] items-center gap-1 overflow-x-auto whitespace-nowrap rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)]/95 px-2 py-1 text-[11px] text-[var(--text-secondary)] shadow-xs"
+          className="pointer-events-auto absolute top-3 z-15 flex h-8 max-w-[62%] items-center gap-1 overflow-x-auto whitespace-nowrap rounded-full border border-[var(--border-strong)]/85 bg-[var(--bg-card)]/95 px-2.5 text-[11px] text-[var(--text-secondary)] shadow-sm backdrop-blur-xs transition-[left] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
         >
           {canvasBreadcrumbs.map((crumb, index) => (
             <React.Fragment key={`${crumb.path}-${index}`}>
@@ -425,14 +425,14 @@ export function CanvasView({
                 type="button"
                 title={t('canvas.breadcrumbBack', { name: crumb.name })}
                 onClick={() => void navigateBreadcrumb(index)}
-                className="max-w-[140px] shrink-0 cursor-pointer truncate rounded px-1 py-0.5 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                className="max-w-[140px] shrink-0 cursor-pointer truncate rounded-full px-1.5 py-0.5 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 {crumb.name}
               </button>
-              <span className="shrink-0 text-[var(--text-muted)]">/</span>
+              <span className="shrink-0 text-[var(--text-muted)]/70">/</span>
             </React.Fragment>
           ))}
-          <span className="max-w-[160px] shrink-0 truncate rounded bg-[var(--bg-muted)] px-1 py-0.5 font-medium text-[var(--text-primary)]">
+          <span className="max-w-[160px] shrink-0 truncate rounded-full bg-[var(--bg-muted)]/85 px-2 py-0.5 font-medium text-[var(--text-primary)]">
             {activeCanvasName || t('canvas.current')}
           </span>
         </div>

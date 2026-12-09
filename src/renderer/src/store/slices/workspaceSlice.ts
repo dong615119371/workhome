@@ -355,7 +355,7 @@ export function createWorkspaceSlice(
           void window.workbench.setActiveCanvas(updated.fullPath, updated.name)
         }
       } catch (err) {
-        get().showToast(err instanceof Error ? err.message : tIn(get().settings.locale, 'workspace.toast.renamed'))
+        get().showToast(err instanceof Error ? err.message : tIn(get().settings.locale, 'workspace.toast.renameFailed'))
       }
     },
 

@@ -1,7 +1,11 @@
 import * as React from 'react'
 import { ArrowUpToLine, GripVertical, Keyboard, SendHorizontal, X } from 'lucide-react'
 import { isImeEvent } from '@/lib/ime'
-import { useTerminalDraftStore } from '@/store/terminalDraftStore'
+import {
+  DEFAULT_COMPOSER_LAYOUT,
+  useTerminalDraftStore,
+  type TerminalComposerLayout
+} from '@/store/terminalDraftStore'
 import { useWorkbenchStore } from '@/store/workbenchStore'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
@@ -10,47 +14,16 @@ const MIN_TEXTAREA_PX = 24
 const MAX_TEXTAREA_PX = 104
 const ORB_SIZE_PX = 36
 const EDGE_MARGIN_PX = 12
+const MIN_BAR_WIDTH_PX = 280
 const DRAG_THRESHOLD_PX = 4
-const POS_STORAGE_KEY = 'wb-terminal-composer-pos-v1'
 
-interface FloatingPos {
-  right: number
-  bottom: number
-}
-
-function loadFloatingPos(): FloatingPos {
-  try {
-    const raw = localStorage.getItem(POS_STORAGE_KEY)
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<FloatingPos>
-      if (
-        typeof parsed.right === 'number' &&
-        Number.isFinite(parsed.right) &&
-        typeof parsed.bottom === 'number' &&
-        Number.isFinite(parsed.bottom)
-      ) {
-        return {
-          right: Math.max(EDGE_MARGIN_PX, Math.round(parsed.right)),
-          bottom: Math.max(EDGE_MARGIN_PX, Math.round(parsed.bottom))
-        }
-      }
-    }
-  } catch {
-    // ignore storage failures
-  }
-  return { right: 16, bottom: 16 }
-}
-
-function persistFloatingPos(pos: FloatingPos): void {
-  try {
-    localStorage.setItem(POS_STORAGE_KEY, JSON.stringify(pos))
-  } catch {
-    // ignore storage failures
-  }
+interface HostSize {
+  width: number
+  height: number
 }
 
 export interface TerminalComposerProps {
-  /** Terminal tab id — routes the persistent draft & history bucket. */
+  /** Terminal tab id — routes the persistent draft, history & independent floating geometry. */
   tabId: string
   /** Parent terminal container used to clamp floating coordinates safely. */
   boundsRef: React.RefObject<HTMLElement | null>
@@ -61,11 +34,14 @@ export interface TerminalComposerProps {
 }
 
 /**
- * Draggable floating orb <-> full-width capsule native `<textarea>` bar for
+ * Draggable floating orb <-> resizable capsule native `<textarea>` bar for
  * the terminal pane.
  *
- * Bypasses xterm's hidden textarea so Windows TSF voice typing and CJK IME
- * work cleanly without occupying permanent terminal height.
+ * Geometry (`expanded`, orb 2D position, bar vertical position, custom bar
+ * width & horizontal offset) is persisted **per terminal tab** so switching
+ * tabs never resets custom placement and never forces all tabs onto one shared
+ * coordinate. Container shrinking clamps display coordinates without erasing
+ * the user's saved geometry.
  */
 export function TerminalComposer({
   tabId,
@@ -76,13 +52,15 @@ export function TerminalComposer({
   const { t } = useT()
   const settings = useWorkbenchStore((s) => s.settings)
   const draft = useTerminalDraftStore((s) => s.drafts[tabId] ?? '')
+  const layout = useTerminalDraftStore((s) => s.layouts[tabId] ?? DEFAULT_COMPOSER_LAYOUT)
   const setDraft = useTerminalDraftStore((s) => s.setDraft)
   const clearDraft = useTerminalDraftStore((s) => s.clearDraft)
   const pushHistory = useTerminalDraftStore((s) => s.pushHistory)
+  const setLayout = useTerminalDraftStore((s) => s.setLayout)
 
-  const [expanded, setExpanded] = React.useState(false)
-  const [pos, setPos] = React.useState<FloatingPos>(() => loadFloatingPos())
-  const [dragging, setDragging] = React.useState(false)
+  const [hostSize, setHostSize] = React.useState<HostSize>({ width: 0, height: 0 })
+  const [draggingMode, setDraggingMode] = React.useState<'none' | 'move' | 'resize'>('none')
+  const [liveLayout, setLiveLayout] = React.useState<TerminalComposerLayout | null>(null)
   const [multiline, setMultiline] = React.useState(false)
 
   const textareaRef = React.useRef<HTMLTextAreaElement>(null)
@@ -91,49 +69,99 @@ export function TerminalComposer({
   const browseIndexRef = React.useRef<number | null>(null)
   const liveDraftRef = React.useRef('')
   const pendingCaretRef = React.useRef(false)
-  const posRef = React.useRef(pos)
-  posRef.current = pos
 
+  const activeLayout = liveLayout ?? layout
+  const activeLayoutRef = React.useRef(activeLayout)
+  activeLayoutRef.current = activeLayout
+
+  const expanded = activeLayout.expanded
   const sendKeyMode = settings.terminalComposerSendKey
   const trimEmpty = draft.trim().length === 0
   const hasDraft = draft.length > 0
 
-  const clampPos = React.useCallback(
-    (candidate: FloatingPos, isBar: boolean): FloatingPos => {
-      const host = boundsRef.current
-      if (!host) {
-        return {
-          right: Math.max(EDGE_MARGIN_PX, candidate.right),
-          bottom: Math.max(EDGE_MARGIN_PX, candidate.bottom)
-        }
-      }
-      const maxRight = Math.max(EDGE_MARGIN_PX, host.clientWidth - ORB_SIZE_PX - EDGE_MARGIN_PX)
-      const elemHeight = isBar ? (barRef.current?.offsetHeight ?? 44) : ORB_SIZE_PX
-      const maxBottom = Math.max(EDGE_MARGIN_PX, host.clientHeight - elemHeight - EDGE_MARGIN_PX)
-      return {
-        right: Math.min(maxRight, Math.max(EDGE_MARGIN_PX, Math.round(candidate.right))),
-        bottom: Math.min(maxBottom, Math.max(EDGE_MARGIN_PX, Math.round(candidate.bottom)))
-      }
-    },
-    [boundsRef]
-  )
+  // Reset history-browse cursor when switching tabs; never reset geometry.
+  React.useEffect(() => {
+    browseIndexRef.current = null
+    liveDraftRef.current = ''
+    setLiveLayout(null)
+    setDraggingMode('none')
+  }, [tabId])
 
-  // Keep orb/bar inside bounds when the terminal pane is resized or toggled.
+  // Track terminal container dimensions for non-destructive display clamping.
   React.useEffect(() => {
     const host = boundsRef.current
     if (!host) return
     const sync = (): void => {
-      setPos((prev) => {
-        const clamped = clampPos(prev, expanded)
-        if (clamped.right === prev.right && clamped.bottom === prev.bottom) return prev
-        return clamped
-      })
+      const w = host.clientWidth
+      const h = host.clientHeight
+      setHostSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }))
     }
     sync()
     const ro = new ResizeObserver(sync)
     ro.observe(host)
     return () => ro.disconnect()
-  }, [boundsRef, clampPos, expanded])
+  }, [boundsRef])
+
+  const getHostMetrics = React.useCallback((): { width: number; height: number; barHeight: number } => {
+    const host = boundsRef.current
+    return {
+      width: host?.clientWidth ?? hostSize.width,
+      height: host?.clientHeight ?? hostSize.height,
+      barHeight: barRef.current?.offsetHeight ?? 44
+    }
+  }, [boundsRef, hostSize.height, hostSize.width])
+
+  const clampOrb = React.useCallback(
+    (orbRight: number, orbBottom: number): { orbRight: number; orbBottom: number } => {
+      const { width, height } = getHostMetrics()
+      if (width <= 0 || height <= 0) {
+        return {
+          orbRight: Math.max(EDGE_MARGIN_PX, Math.round(orbRight)),
+          orbBottom: Math.max(EDGE_MARGIN_PX, Math.round(orbBottom))
+        }
+      }
+      const maxRight = Math.max(EDGE_MARGIN_PX, width - ORB_SIZE_PX - EDGE_MARGIN_PX)
+      const maxBottom = Math.max(EDGE_MARGIN_PX, height - ORB_SIZE_PX - EDGE_MARGIN_PX)
+      return {
+        orbRight: Math.min(maxRight, Math.max(EDGE_MARGIN_PX, Math.round(orbRight))),
+        orbBottom: Math.min(maxBottom, Math.max(EDGE_MARGIN_PX, Math.round(orbBottom)))
+      }
+    },
+    [getHostMetrics]
+  )
+
+  const clampBar = React.useCallback(
+    (
+      barBottom: number,
+      barWidth: number | null,
+      barLeft: number | null
+    ): { barBottom: number; barWidth: number | null; barLeft: number | null } => {
+      const { width, height, barHeight } = getHostMetrics()
+      const maxBottom =
+        height > 0 ? Math.max(EDGE_MARGIN_PX, height - barHeight - EDGE_MARGIN_PX) : barBottom
+      const clampedBottom = Math.min(maxBottom, Math.max(EDGE_MARGIN_PX, Math.round(barBottom)))
+
+      if (barWidth === null || width <= 0) {
+        return { barBottom: clampedBottom, barWidth: null, barLeft: null }
+      }
+
+      const maxWidth = Math.max(MIN_BAR_WIDTH_PX, width - EDGE_MARGIN_PX * 2)
+      const clampedWidth = Math.min(maxWidth, Math.max(MIN_BAR_WIDTH_PX, Math.round(barWidth)))
+      // If narrowed container leaves no slack beyond full width, display flush full-width cleanly.
+      if (width - EDGE_MARGIN_PX * 2 <= MIN_BAR_WIDTH_PX) {
+        return { barBottom: clampedBottom, barWidth: null, barLeft: null }
+      }
+      const maxLeft = Math.max(EDGE_MARGIN_PX, width - clampedWidth - EDGE_MARGIN_PX)
+      const rawLeft = barLeft ?? Math.round((width - clampedWidth) / 2)
+      const clampedLeft = Math.min(maxLeft, Math.max(EDGE_MARGIN_PX, Math.round(rawLeft)))
+      return {
+        barBottom: clampedBottom,
+        barWidth: clampedWidth,
+        barLeft: clampedLeft
+      }
+    },
+    [getHostMetrics]
+  )
 
   const resizeTextarea = React.useCallback(() => {
     const el = textareaRef.current
@@ -149,7 +177,7 @@ export function TerminalComposer({
   React.useLayoutEffect(() => {
     if (!expanded) return
     resizeTextarea()
-  }, [draft, expanded, resizeTextarea])
+  }, [draft, expanded, activeLayout.barWidth, hostSize.width, resizeTextarea])
 
   // Focus at end of text whenever expanded.
   React.useEffect(() => {
@@ -163,7 +191,7 @@ export function TerminalComposer({
       el.scrollTop = el.scrollHeight
     })
     return () => cancelAnimationFrame(frame)
-  }, [expanded])
+  }, [expanded, tabId])
 
   // Restore caret to end after history recall swapped the draft text.
   React.useLayoutEffect(() => {
@@ -227,7 +255,7 @@ export function TerminalComposer({
     tabId
   ])
 
-  // Dragging for the collapsed orb (2D free move; click expands).
+  // Dragging for the collapsed orb (2D free move per tab; click expands).
   const handleOrbPointerDown = (e: React.PointerEvent<HTMLButtonElement>): void => {
     if (e.button !== 0) return
     e.stopPropagation()
@@ -237,7 +265,8 @@ export function TerminalComposer({
 
     const startX = e.clientX
     const startY = e.clientY
-    const origin = posRef.current
+    const origin = activeLayoutRef.current
+    const startOrb = clampOrb(origin.orbRight, origin.orbBottom)
     let moved = false
 
     const onMove = (ev: PointerEvent): void => {
@@ -245,11 +274,11 @@ export function TerminalComposer({
       const dy = ev.clientY - startY
       if (!moved && Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) {
         moved = true
-        setDragging(true)
+        setDraggingMode('move')
       }
       if (!moved) return
-      const next = clampPos({ right: origin.right - dx, bottom: origin.bottom - dy }, false)
-      setPos(next)
+      const nextOrb = clampOrb(startOrb.orbRight - dx, startOrb.orbBottom - dy)
+      setLiveLayout({ ...origin, ...nextOrb })
     }
 
     const onEnd = (): void => {
@@ -261,12 +290,14 @@ export function TerminalComposer({
       target.removeEventListener('pointermove', onMove)
       target.removeEventListener('pointerup', onEnd)
       target.removeEventListener('pointercancel', onEnd)
-      setDragging(false)
+      setDraggingMode('none')
       if (moved) {
-        persistFloatingPos(posRef.current)
+        const final = activeLayoutRef.current
+        setLayout(tabId, { orbRight: final.orbRight, orbBottom: final.orbBottom })
+        setLiveLayout(null)
       } else {
-        setPos((prev) => clampPos(prev, true))
-        setExpanded(true)
+        setLiveLayout(null)
+        setLayout(tabId, { expanded: true })
       }
     }
 
@@ -275,7 +306,9 @@ export function TerminalComposer({
     target.addEventListener('pointercancel', onEnd)
   }
 
-  // Vertical dragging for the expanded full-width capsule bar.
+  // Dragging for the expanded bar (vertical always; horizontal too when custom width fits host).
+  // IMPORTANT: never write display-clamped barWidth/barLeft back to storage when dragging
+  // vertically in a temporarily narrowed dock — preserve the user's saved custom width/left.
   const handleBarDragPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
     if (e.button !== 0) return
     e.preventDefault()
@@ -284,14 +317,36 @@ export function TerminalComposer({
     const pointerId = e.pointerId
     target.setPointerCapture(pointerId)
 
+    const startX = e.clientX
     const startY = e.clientY
-    const origin = posRef.current
-    setDragging(true)
+    const origin = activeLayoutRef.current
+    const { width: hostWidth } = getHostMetrics()
+    const startBar = clampBar(origin.barBottom, origin.barWidth, origin.barLeft)
+    const canDragHorizontally =
+      origin.barWidth !== null &&
+      hostWidth > 0 &&
+      hostWidth - EDGE_MARGIN_PX * 2 > origin.barWidth + 2
+    let movedY = false
+    let movedX = false
+    setDraggingMode('move')
 
     const onMove = (ev: PointerEvent): void => {
+      const dx = ev.clientX - startX
       const dy = ev.clientY - startY
-      const next = clampPos({ right: origin.right, bottom: origin.bottom - dy }, true)
-      setPos(next)
+      if (dy !== 0) movedY = true
+      if (canDragHorizontally && dx !== 0) movedX = true
+      const nextBar = clampBar(
+        startBar.barBottom - dy,
+        origin.barWidth,
+        canDragHorizontally && startBar.barLeft !== null ? startBar.barLeft + dx : origin.barLeft
+      )
+      setLiveLayout({
+        ...origin,
+        barBottom: nextBar.barBottom,
+        // Keep origin.barWidth intact so narrowing never erases saved custom width.
+        barWidth: origin.barWidth,
+        barLeft: canDragHorizontally ? nextBar.barLeft : origin.barLeft
+      })
     }
 
     const onEnd = (): void => {
@@ -303,13 +358,103 @@ export function TerminalComposer({
       target.removeEventListener('pointermove', onMove)
       target.removeEventListener('pointerup', onEnd)
       target.removeEventListener('pointercancel', onEnd)
-      setDragging(false)
-      persistFloatingPos(posRef.current)
+      const final = activeLayoutRef.current
+      const patch: Partial<TerminalComposerLayout> = {}
+      if (movedY) patch.barBottom = final.barBottom
+      if (movedX && canDragHorizontally) patch.barLeft = final.barLeft
+      if (Object.keys(patch).length > 0) {
+        setLayout(tabId, patch)
+      }
+      setLiveLayout(null)
+      setDraggingMode('none')
     }
 
     target.addEventListener('pointermove', onMove)
     target.addEventListener('pointerup', onEnd)
     target.addEventListener('pointercancel', onEnd)
+  }
+
+  // Left/right edge dragging to freely resize the expanded capsule width.
+  const handleEdgeResizePointerDown = (
+    side: 'left' | 'right',
+    e: React.PointerEvent<HTMLDivElement>
+  ): void => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    const { width: hostWidth } = getHostMetrics()
+    if (hostWidth <= MIN_BAR_WIDTH_PX + EDGE_MARGIN_PX * 2) return
+
+    const target = e.currentTarget
+    const pointerId = e.pointerId
+    target.setPointerCapture(pointerId)
+
+    const startX = e.clientX
+    const origin = activeLayoutRef.current
+    const startBar = clampBar(origin.barBottom, origin.barWidth, origin.barLeft)
+    const fullWidth = hostWidth - EDGE_MARGIN_PX * 2
+    const initialLeft = startBar.barLeft ?? EDGE_MARGIN_PX
+    const initialWidth = startBar.barWidth ?? fullWidth
+    const initialRightEdge = initialLeft + initialWidth
+    let moved = false
+
+    setDraggingMode('resize')
+
+    const onMove = (ev: PointerEvent): void => {
+      const dx = ev.clientX - startX
+      if (!moved && Math.abs(dx) < 1) return
+      moved = true
+
+      let nextLeft = initialLeft
+      let nextWidth = initialWidth
+
+      if (side === 'right') {
+        const maxWidth = hostWidth - EDGE_MARGIN_PX - initialLeft
+        nextWidth = Math.min(maxWidth, Math.max(MIN_BAR_WIDTH_PX, Math.round(initialWidth + dx)))
+      } else {
+        const maxLeft = initialRightEdge - MIN_BAR_WIDTH_PX
+        nextLeft = Math.min(maxLeft, Math.max(EDGE_MARGIN_PX, Math.round(initialLeft + dx)))
+        nextWidth = initialRightEdge - nextLeft
+      }
+
+      // Snap cleanly back to full-width mode when dragged flush to both edges.
+      const isFlushFull = nextLeft <= EDGE_MARGIN_PX + 4 && nextWidth >= fullWidth - 8
+      setLiveLayout({
+        ...origin,
+        barBottom: origin.barBottom,
+        barWidth: isFlushFull ? null : nextWidth,
+        barLeft: isFlushFull ? null : nextLeft
+      })
+    }
+
+    const onEnd = (): void => {
+      try {
+        if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId)
+      } catch {
+        // ignore
+      }
+      target.removeEventListener('pointermove', onMove)
+      target.removeEventListener('pointerup', onEnd)
+      target.removeEventListener('pointercancel', onEnd)
+      if (moved) {
+        const final = activeLayoutRef.current
+        setLayout(tabId, {
+          barWidth: final.barWidth,
+          barLeft: final.barLeft
+        })
+      }
+      setLiveLayout(null)
+      setDraggingMode('none')
+    }
+
+    target.addEventListener('pointermove', onMove)
+    target.addEventListener('pointerup', onEnd)
+    target.addEventListener('pointercancel', onEnd)
+  }
+
+  const resetBarWidth = (e: React.MouseEvent<HTMLDivElement>): void => {
+    e.stopPropagation()
+    setLayout(tabId, { barWidth: null, barLeft: null })
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
@@ -320,7 +465,7 @@ export function TerminalComposer({
     if (e.key === 'Escape' && !ime) {
       e.preventDefault()
       e.stopPropagation()
-      setExpanded(false)
+      setLayout(tabId, { expanded: false })
       return
     }
 
@@ -402,19 +547,21 @@ export function TerminalComposer({
     sendKeyMode === 'enter' ? t('composer.hint.enter') : t('composer.hint.ctrlEnter')
 
   if (!expanded) {
+    const displayOrb = clampOrb(activeLayout.orbRight, activeLayout.orbBottom)
     return (
       <button
         type="button"
+        data-tab-id={tabId}
         aria-label={t('composer.orbTitle')}
         title={t('composer.orbTitle')}
         onPointerDown={handleOrbPointerDown}
         onMouseDown={(e) => e.stopPropagation()}
-        style={{ right: pos.right, bottom: pos.bottom }}
+        style={{ right: displayOrb.orbRight, bottom: displayOrb.orbBottom }}
         className={cn(
           'wb-terminal-composer absolute z-25 flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-[#18191d]/92 text-[#d6d3cc] backdrop-blur-md select-none',
           'shadow-[0_6px_22px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.08)]',
           'transition-[transform,background-color,border-color,color] duration-150',
-          dragging
+          draggingMode === 'move'
             ? 'scale-105 cursor-grabbing border-white/30 bg-[#23252c] text-white'
             : 'cursor-pointer hover:border-white/28 hover:bg-[#22242a] hover:text-white active:scale-95'
         )}
@@ -430,29 +577,65 @@ export function TerminalComposer({
     )
   }
 
+  const displayBar = clampBar(activeLayout.barBottom, activeLayout.barWidth, activeLayout.barLeft)
+  const barStyle: React.CSSProperties =
+    displayBar.barWidth !== null && displayBar.barLeft !== null
+      ? {
+          bottom: displayBar.barBottom,
+          left: displayBar.barLeft,
+          width: displayBar.barWidth
+        }
+      : {
+          bottom: displayBar.barBottom,
+          left: EDGE_MARGIN_PX,
+          right: EDGE_MARGIN_PX
+        }
+
   return (
     <div
       ref={barRef}
       data-tab-id={tabId}
       onKeyDown={handleWrapperKeyDown}
       onMouseDown={(e) => e.stopPropagation()}
-      style={{ bottom: pos.bottom }}
+      style={barStyle}
       className={cn(
-        'wb-terminal-composer wb-popover-in absolute right-3 left-3 z-25 flex gap-1.5 border border-white/15 bg-[#141519]/94 pr-1.5 pl-1.5 py-1.5 text-[#f2f2f2] backdrop-blur-md',
+        'wb-terminal-composer wb-popover-in absolute z-25 flex gap-1.5 border border-white/15 bg-[#141519]/94 py-1.5 pr-1.5 pl-1.5 text-[#f2f2f2] backdrop-blur-md',
         'shadow-[0_10px_32px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.06)]',
         'transition-[border-radius,border-color] duration-150 focus-within:border-white/28',
         multiline ? 'items-end rounded-[18px]' : 'items-center rounded-full',
-        dragging && 'border-white/32'
+        draggingMode !== 'none' && 'border-white/32'
       )}
     >
-      {/* Left vertical drag grip */}
+      {/* Left width resize hit zone */}
+      <div
+        role="presentation"
+        title={t('composer.resizeWidthTip')}
+        onPointerDown={(e) => handleEdgeResizePointerDown('left', e)}
+        onDoubleClick={resetBarWidth}
+        className="group/resize absolute top-1 bottom-1 -left-1.5 z-10 flex w-3 cursor-ew-resize items-center justify-center select-none"
+      >
+        <span className="h-3.5 w-[2px] rounded-full bg-white/0 transition-colors group-hover/resize:bg-white/45" />
+      </div>
+
+      {/* Right width resize hit zone */}
+      <div
+        role="presentation"
+        title={t('composer.resizeWidthTip')}
+        onPointerDown={(e) => handleEdgeResizePointerDown('right', e)}
+        onDoubleClick={resetBarWidth}
+        className="group/resize absolute top-1 -right-1.5 bottom-1 z-10 flex w-3 cursor-ew-resize items-center justify-center select-none"
+      >
+        <span className="h-3.5 w-[2px] rounded-full bg-white/0 transition-colors group-hover/resize:bg-white/45" />
+      </div>
+
+      {/* Left drag grip (vertical always; 2D when narrowed) */}
       <div
         role="presentation"
         title={t('composer.dragTitle')}
         onPointerDown={handleBarDragPointerDown}
         className={cn(
           'flex h-7 w-4 shrink-0 items-center justify-center rounded-full text-[#5c5a55] transition-colors hover:text-[#b2aea6] select-none',
-          dragging ? 'cursor-grabbing text-[#e4e2dc]' : 'cursor-grab'
+          draggingMode === 'move' ? 'cursor-grabbing text-[#e4e2dc]' : 'cursor-grab'
         )}
       >
         <GripVertical className="h-3.5 w-3.5" />
@@ -510,7 +693,7 @@ export function TerminalComposer({
           type="button"
           aria-label={t('composer.collapseAria')}
           title={t('composer.collapseTitle')}
-          onClick={() => setExpanded(false)}
+          onClick={() => setLayout(tabId, { expanded: false })}
           className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[#6f6d67] transition-colors hover:bg-white/10 hover:text-[#e4e2dc]"
         >
           <X className="h-3 w-3" />

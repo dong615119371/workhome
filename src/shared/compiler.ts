@@ -18,6 +18,8 @@ interface NormalizedNode {
   title: string
   body: string
   tag?: string
+  /** Set when the node is a file node pointing at a `.canvas` sub-canvas. */
+  linkedCanvasFile?: string
 }
 
 interface NormalizedEdge {
@@ -83,13 +85,20 @@ function normalizeDoc(doc: CanvasDoc): {
       (n.type === 'file' && n.file ? n.file : '') ||
       (n.type === 'link' && n.url ? n.url : '') ||
       '(Untitled)'
+    const linkedCanvasFile =
+      n.type === 'file' &&
+      typeof n.file === 'string' &&
+      n.file.trim().toLowerCase().endsWith('.canvas')
+        ? n.file.trim()
+        : undefined
 
     return {
       id: n.id,
       cid,
       title: fallbackTitle,
       body: body.trim(),
-      tag: n['x-wb']?.tag?.trim() || undefined
+      tag: n['x-wb']?.tag?.trim() || undefined,
+      linkedCanvasFile
     }
   })
 
@@ -145,6 +154,14 @@ function truncateBody(body: string, maxChars: number): string {
 function quoteMultiline(text: string, indent = ''): string[] {
   const marker = `${indent}>`
   return text.split('\n').map((line) => (line.trim() === '' ? marker : `${marker} ${line}`))
+}
+
+/**
+ * Explicit English marker so agents can tell a card is a link to a sub-canvas
+ * file instead of plain user text. Emitted as its own blockquote line.
+ */
+function subCanvasLine(node: NormalizedNode, indent = ''): string[] {
+  return node.linkedCanvasFile ? [`${indent}> [Sub-canvas: ${node.linkedCanvasFile}]`] : []
 }
 
 function escapeMermaidLabel(raw: string): string {
@@ -338,6 +355,7 @@ function renderPureTreeComponent(
     const relPrefix = incomingLabel ? `(${incomingLabel}) ` : ''
     const tagSuffix = node.tag ? ` #${node.tag}` : ''
     lines.push(`${indent}- ${relPrefix}[${node.cid}] ${node.title}${tagSuffix}`)
+    lines.push(...subCanvasLine(node, `${indent}  `))
     if (node.body) {
       lines.push(...quoteMultiline(truncateBody(node.body, maxBodyChars), `${indent}  `))
     }
@@ -464,6 +482,7 @@ function renderDagCardSections(
         cardLines.push(parts.join(' | '))
       }
 
+      cardLines.push(...subCanvasLine(node))
       if (node.body) {
         cardLines.push(...quoteMultiline(truncateBody(node.body, maxBodyChars)))
       }
@@ -578,6 +597,7 @@ export function compileCanvasToMarkdown(
     for (const node of isolatedNodes) {
       const tag = node.tag ? ` #${node.tag}` : ''
       isoLines.push(`- [${node.cid}] ${node.title}${tag}`)
+      isoLines.push(...subCanvasLine(node))
       if (node.body) {
         isoLines.push(...quoteMultiline(truncateBody(node.body, maxBodyChars)))
       }
@@ -627,11 +647,23 @@ function renderDiffCard(
   }
   if (parts.length > 0) lines.push(parts.join(' | '))
 
+  lines.push(...subCanvasLine(node))
   if (node.body) {
     lines.push(...quoteMultiline(truncateBody(node.body, maxBodyChars)))
   }
 
   return lines.join('\n')
+}
+
+/** Content digest used to decide whether a card changed between two compiles. */
+function cardDigest(node: NormalizedNode): string {
+  return [
+    node.cid,
+    node.title,
+    node.body,
+    node.tag ?? '',
+    node.linkedCanvasFile ?? ''
+  ].join('\u0000')
 }
 
 function edgeSignature(fromCid: string, toCid: string, label: string): string {
@@ -661,12 +693,7 @@ export function compileCanvasDiffToMarkdown(
       continue
     }
     matchedPrev.add(before)
-    if (
-      before.cid !== node.cid ||
-      before.title !== node.title ||
-      before.body !== node.body ||
-      before.tag !== node.tag
-    ) {
+    if (cardDigest(before) !== cardDigest(node)) {
       updated.push(node)
     }
   }

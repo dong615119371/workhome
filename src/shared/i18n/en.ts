@@ -168,11 +168,18 @@ export const en: Record<MessageKey, string> = {
   'settings.terminal.shell.label': 'Custom default shell',
   'settings.terminal.shell.desc': 'Empty uses PowerShell; accepts pwsh.exe / cmd.exe or an absolute path',
   'settings.terminal.shell.placeholder': 'Leave empty to use the system PowerShell',
-  'settings.terminal.composerSection': 'Native bottom input bar',
-  'settings.terminal.composerEnabled.label': 'Enable native bottom input bar',
-  'settings.terminal.composerEnabled.enable': 'Enable',
+  'settings.group.appearance': 'Interface & Layout',
+  'settings.group.canvasInteraction': 'Canvas & Alignment',
+  'settings.group.edges': 'Edges',
+  'settings.group.files': 'Files & Preview',
+  'settings.group.terminalRender': 'Typography & Rendering',
+  'settings.group.terminalComposer': 'Floating Input Bar',
+  'settings.group.compileFormat': 'Compilation',
+  'settings.group.compileFeed': 'Feed Workflow',
+  'settings.group.about': 'Version & Updates',
+  'settings.terminal.composerEnabled.enable': 'Enable floating input bar',
   'settings.terminal.composerEnabled.desc':
-    'Enable a native input bar under the terminal, fixing Windows voice typing and multi-line IME issues',
+    'Shows a draggable floating orb & capsule input inside the terminal for voice typing and CJK IME',
   'settings.terminal.composerSendKey.label': 'Send shortcut',
   'settings.terminal.composerSendKey.desc':
     'Choose which combo submits; the other key always inserts a newline',
@@ -507,7 +514,6 @@ export const en: Record<MessageKey, string> = {
   'preview.scope.diffTitle': 'Only compile cards changed since the last feed',
   'preview.scope.selected': 'Selected',
   'preview.scope.selectedTitle': 'Only compile the currently selected cards',
-  'preview.scopeLabel': 'Feed scope',
   'preview.resetBaseline': 'Reset diff baseline',
   'preview.resetBaselineTitle': 'Clear this canvas’s diff baseline; the next feed rebuilds it in full',
   'preview.stats': '{cards} cards · {edges} relations · {topology}',
@@ -552,7 +558,7 @@ export const en: Record<MessageKey, string> = {
   'workspace.toast.newCanvasDetected': 'Detected new canvas “{name}”',
   'workspace.toast.newCanvasesDetected': 'Detected {count} new canvases',
   'workspace.toast.canvasCreated': 'Created canvas “{name}”',
-  'workspace.toast.renamed': 'Rename failed',
+  'workspace.toast.renameFailed': 'Rename failed',
   'workspace.toast.duplicated': 'Created copy “{name}”',
   'workspace.toast.duplicateFailed': 'Failed to duplicate canvas',
   'workspace.toast.keepOneCanvas': 'Keep at least one canvas — cannot delete them all',
@@ -572,5 +578,6 @@ export const en: Record<MessageKey, string> = {
   'uiSettings.toast.checkFailed': 'Update check failed',
   'uiSettings.toast.downloadReady': 'v{version} update package is ready',
   'uiSettings.toast.downloadFailed': 'Failed to download update',
-  'uiSettings.toast.applyFailed': 'Failed to apply update'
+  'uiSettings.toast.applyFailed': 'Failed to apply update',
+  'composer.resizeWidthTip': 'Drag edge to resize width (double-click to reset full width)'
 }

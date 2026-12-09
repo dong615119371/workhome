@@ -195,14 +195,27 @@ export function writeCompiledMarkdown(
 
   // Ensure UTF-8 without BOM and LF newlines
   const normalized = markdown.replace(/\r\n/g, '\n')
-  const latestPath = path.join(outDir, 'latest.md')
+  // Normalize whitespace to '_' so @.workbench/out/<name>.md never splits on spaces in terminal agents
+  const safeCanvas = sanitizeCanvasBaseName(canvasName).replace(/\s+/g, '_')
+
+  // Per-canvas output so multiple canvases never overwrite each other
+  const latestPath = path.join(outDir, `${safeCanvas}.md`)
   atomicWriteFileSync(latestPath, normalized)
+
+  // Backward-compatible mirror of the most recent compile
+  const mirrorLatestPath = path.join(outDir, 'latest.md')
+  atomicWriteFileSync(mirrorLatestPath, normalized)
 
   const now = new Date()
   const pad = (n: number): string => String(n).padStart(2, '0')
   const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
-  const safeCanvas = sanitizeCanvasBaseName(canvasName)
-  const snapshotPath = path.join(historyDir, `${stamp}_${safeCanvas}.md`)
+  let snapshotFile = `${stamp}_${safeCanvas}.md`
+  let collisionIdx = 2
+  while (fs.existsSync(path.join(historyDir, snapshotFile))) {
+    snapshotFile = `${stamp}-${collisionIdx}_${safeCanvas}.md`
+    collisionIdx += 1
+  }
+  const snapshotPath = path.join(historyDir, snapshotFile)
   atomicWriteFileSync(snapshotPath, normalized)
 
   // Keep at most 20 history snapshots
@@ -221,10 +234,13 @@ export function writeCompiledMarkdown(
   }
 
   const latestRelPath = path.relative(workspaceFolder, latestPath).replace(/\\/g, '/')
+  const mirrorLatestRelPath = path.relative(workspaceFolder, mirrorLatestPath).replace(/\\/g, '/')
   return {
     latestPath,
     latestRelPath,
-    snapshotPath
+    snapshotPath,
+    mirrorLatestPath,
+    mirrorLatestRelPath
   }
 }
 

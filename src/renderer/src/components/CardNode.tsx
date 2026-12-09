@@ -233,13 +233,16 @@ export const CardNode = React.memo(function CardNode({
         />
       )}
 
-      {/* Four-side connection handles with generous 24px invisible hit targets */}
+      {/* Four-side connection handles with generous 24px invisible hit targets.
+          Rely on @xyflow/react's native .react-flow__handle-{top,right,bottom,left}
+          positioning + transform: translate(-50%, ±50%) — never stack Tailwind translate-*
+          utilities on top, which double-shifts the handle box and edge anchors by 12px. */}
       {(
         [
-          { id: 't', pos: Position.Top, cls: '-top-[12px] left-1/2 -translate-x-1/2' },
-          { id: 'r', pos: Position.Right, cls: 'top-1/2 -right-[12px] -translate-y-1/2' },
-          { id: 'b', pos: Position.Bottom, cls: '-bottom-[12px] left-1/2 -translate-x-1/2' },
-          { id: 'l', pos: Position.Left, cls: 'top-1/2 -left-[12px] -translate-y-1/2' }
+          { id: 't', pos: Position.Top },
+          { id: 'r', pos: Position.Right },
+          { id: 'b', pos: Position.Bottom },
+          { id: 'l', pos: Position.Left }
         ] as const
       ).map((h) => (
         <Handle
@@ -253,8 +256,7 @@ export const CardNode = React.memo(function CardNode({
               ? 'opacity-90'
               : selected
                 ? 'opacity-80 hover:!opacity-100'
-                : 'opacity-0 group-hover:opacity-75 hover:!opacity-100',
-            h.cls
+                : 'opacity-0 group-hover:opacity-75 hover:!opacity-100'
           )}
         />
       ))}
@@ -430,9 +432,9 @@ export const CardNode = React.memo(function CardNode({
         />
 
         {cardData.linkedCanvasFile && (
-          <div className="nodrag mt-1.5 flex items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)]/45 px-1.5 py-1 text-[10.5px] text-[var(--text-secondary)]">
-            <FolderTree className="h-3 w-3 shrink-0 opacity-70" />
-            <span className="min-w-0 flex-1 truncate font-mono">
+          <div className="nodrag mt-1.5 flex items-center gap-1.5 rounded border border-[var(--border-subtle)]/90 bg-[var(--bg-app)]/70 px-2 py-1 text-[10.5px] text-[var(--text-secondary)]">
+            <FolderTree className="h-3 w-3 shrink-0 opacity-65" />
+            <span className="min-w-0 flex-1 truncate font-mono text-[10.5px]">
               {cardData.linkedCanvasFile}
             </span>
             <button
@@ -443,10 +445,10 @@ export const CardNode = React.memo(function CardNode({
                 e.stopPropagation()
                 void openLinkedCanvas(cardData.linkedCanvasFile!)
               }}
-              className="flex shrink-0 cursor-pointer items-center gap-0.5 whitespace-nowrap rounded px-1 py-0.5 font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className="flex shrink-0 cursor-pointer items-center gap-0.5 whitespace-nowrap rounded px-1.5 py-0.5 font-medium text-[var(--text-primary)]/85 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
               <span>{t('card.openSubCanvas')}</span>
-              <ExternalLink className="h-2.5 w-2.5" />
+              <ExternalLink className="h-2.5 w-2.5 opacity-75" />
             </button>
           </div>
         )}

@@ -165,11 +165,18 @@ export const zhCN = {
   'settings.terminal.shell.label': '自定义默认 Shell',
   'settings.terminal.shell.desc': '留空默认启动 PowerShell；可填 pwsh.exe / cmd.exe 或绝对路径',
   'settings.terminal.shell.placeholder': '留空自动使用系统 PowerShell',
-  'settings.terminal.composerSection': '底部原生输入栏',
-  'settings.terminal.composerEnabled.label': '启用底部原生输入框',
-  'settings.terminal.composerEnabled.enable': '启用',
+  'settings.group.appearance': '界面与布局',
+  'settings.group.canvasInteraction': '画布交互与对齐',
+  'settings.group.edges': '关系连线',
+  'settings.group.files': '文件与预览',
+  'settings.group.terminalRender': '字体与渲染',
+  'settings.group.terminalComposer': '悬浮输入栏',
+  'settings.group.compileFormat': '编译格式',
+  'settings.group.compileFeed': '投喂工作流',
+  'settings.group.about': '版本与更新',
+  'settings.terminal.composerEnabled.enable': '启用悬浮输入栏',
   'settings.terminal.composerEnabled.desc':
-    '启用终端底部原生输入条，解决 Windows 语音输入与多行输入法问题',
+    '在终端内显示可拖动悬浮球与胶囊输入框，原生支持语音输入与中文输入法',
   'settings.terminal.composerSendKey.label': '发送快捷键',
   'settings.terminal.composerSendKey.desc': '选择用哪个组合键提交输入内容；另一键始终用于换行',
   'settings.terminal.composerSendKey.ctrlEnter': 'Ctrl+Enter',
@@ -501,7 +508,6 @@ export const zhCN = {
   'preview.scope.diffTitle': '仅编译相对上次投喂有变化的卡片',
   'preview.scope.selected': '仅选中',
   'preview.scope.selectedTitle': '仅编译画布上当前选中的卡片',
-  'preview.scopeLabel': '投喂范围',
   'preview.resetBaseline': '重置增量基准',
   'preview.resetBaselineTitle': '清除该画布的增量基准，下次投喂重新全量建基准',
   'preview.stats': '{cards} 卡 · {edges} 关系 · {topology}',
@@ -546,7 +552,7 @@ export const zhCN = {
   'workspace.toast.newCanvasDetected': '检测到新画布「{name}」',
   'workspace.toast.newCanvasesDetected': '检测到 {count} 张新画布',
   'workspace.toast.canvasCreated': '已新建画布「{name}」',
-  'workspace.toast.renamed': '重命名失败',
+  'workspace.toast.renameFailed': '重命名失败',
   'workspace.toast.duplicated': '已创建副本「{name}」',
   'workspace.toast.duplicateFailed': '复制画布失败',
   'workspace.toast.keepOneCanvas': '至少需要保留一张画布，无法全部删除',
@@ -566,7 +572,8 @@ export const zhCN = {
   'uiSettings.toast.checkFailed': '检查更新失败',
   'uiSettings.toast.downloadReady': 'v{version} 更新包已下载就绪',
   'uiSettings.toast.downloadFailed': '下载更新失败',
-  'uiSettings.toast.applyFailed': '执行更新失败'
+  'uiSettings.toast.applyFailed': '执行更新失败',
+  'composer.resizeWidthTip': '左右拖拽调节宽度（双击还原铺满）'
 } as const
 
 export type MessageKey = keyof typeof zhCN

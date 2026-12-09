@@ -104,6 +104,9 @@ export interface CompiledWriteResult {
   latestPath: string
   latestRelPath: string
   snapshotPath: string
+  /** Backward-compatible mirror of the most recent compile (`.workbench/out/latest.md`). */
+  mirrorLatestPath?: string
+  mirrorLatestRelPath?: string
 }
 
 export interface WorkspaceFileEntry {

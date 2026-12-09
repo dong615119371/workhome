@@ -345,6 +345,70 @@ describe('compileCanvasToMarkdown', () => {
     expect(r1.markdown).toContain('[C1] (反馈循环; cycle back-edge)')
     expect(r1.markdown.split('只渲染一次正文').length - 1).toBe(1)
   })
+
+  it('marks linked sub-canvas file nodes with a Sub-canvas line in tree, DAG and isolated output', () => {
+    const treeDoc: CanvasDoc = {
+      nodes: [
+        {
+          id: 'n1',
+          type: 'file',
+          file: 'sub/child.canvas',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': { cid: 'A1', title: 'Child canvas', body: 'open it' }
+        },
+        { id: 'n2', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A2', title: 'Plain', body: 'plain body' } },
+        { id: 'n3', type: 'file', file: 'notes.md', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'B1', title: 'Notes file' } },
+        { id: 'n4', type: 'file', file: '  Deep.CANVAS  ', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'B2', title: 'Deep' } }
+      ],
+      edges: [{ id: 'e1', fromNode: 'n1', toNode: 'n2', label: 'child' }]
+    }
+
+    const treeRes = compileCanvasToMarkdown(treeDoc, { canvasName: 'Subs' })
+    expect(treeRes.topology).toBe('tree')
+    expect(treeRes.markdown).toContain(
+      '- [A1] Child canvas\n  > [Sub-canvas: sub/child.canvas]\n  > open it'
+    )
+    // Normal text cards keep their previous output
+    expect(treeRes.markdown).toContain('  - (child) [A2] Plain\n    > plain body')
+    // Non-.canvas file nodes are never marked
+    expect(treeRes.markdown).toContain('## Unconnected\n- [B1] Notes file')
+    expect(treeRes.markdown).not.toContain('[Sub-canvas: notes.md]')
+    // .canvas detection is case-insensitive and trims surrounding whitespace
+    expect(treeRes.markdown).toContain('- [B2] Deep\n> [Sub-canvas: Deep.CANVAS]')
+
+    const dagDoc: CanvasDoc = {
+      nodes: [
+        { id: 'd1', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A1', title: 'Root', body: 'root body' } },
+        { id: 'd2', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'B1', title: 'Left', body: 'left body' } },
+        {
+          id: 'd3',
+          type: 'file',
+          file: 'sub/deep.canvas',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': { cid: 'B2', title: 'Right' }
+        },
+        { id: 'd4', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C1', title: 'Join', body: 'join body' } }
+      ],
+      edges: [
+        { id: 'e1', fromNode: 'd1', toNode: 'd2', label: 'p' },
+        { id: 'e2', fromNode: 'd1', toNode: 'd3', label: 'p' },
+        { id: 'e3', fromNode: 'd2', toNode: 'd4', label: 'j' },
+        { id: 'e4', fromNode: 'd3', toNode: 'd4', label: 'j' }
+      ]
+    }
+
+    const dagRes = compileCanvasToMarkdown(dagDoc, { canvasName: 'Dag' })
+    expect(dagRes.topology).toBe('dag')
+    // Empty-body sub-canvas card uses the marker as its only body line
+    expect(dagRes.markdown).toContain('### [B2] Right\n← [A1] (p) | → [C1] (j)\n> [Sub-canvas: sub/deep.canvas]')
+    expect(dagRes.markdown).not.toContain('[Sub-canvas: sub/deep.canvas]\n>')
+  })
 })
 
 describe('compileCanvasDiffToMarkdown', () => {
@@ -460,5 +524,50 @@ describe('compileCanvasDiffToMarkdown', () => {
     expect(edgeOnly.markdown).toContain('## Edge Changes\n+ [B1] -> [A1] (back)')
     expect(edgeOnly.markdown).not.toContain('## Added Cards')
     expect(edgeOnly.markdown).not.toContain('## Updated Cards')
+  })
+
+  it('treats linked sub-canvas changes as updated cards and renders the marker', () => {
+    const subCard = (file: string, body = ''): CanvasDoc['nodes'][number] => ({
+      id: 'n2',
+      type: 'file',
+      file,
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 100,
+      'x-wb': { cid: 'B1', title: 'Sub', body }
+    })
+
+    const before: CanvasDoc = {
+      nodes: [card('n1', 'A1', 'Root', 'root body'), subCard('a.canvas', 'sub body')],
+      edges: []
+    }
+
+    const unchanged = compileCanvasDiffToMarkdown(before, before, { canvasName: 'Plan' })
+    expect(unchanged.hasChanges).toBe(false)
+
+    const after: CanvasDoc = {
+      nodes: [card('n1', 'A1', 'Root', 'root body'), subCard('b.canvas', 'sub body')],
+      edges: []
+    }
+    const res = compileCanvasDiffToMarkdown(before, after, { canvasName: 'Plan' })
+    expect(res.hasChanges).toBe(true)
+    expect(res.addedCount).toBe(0)
+    expect(res.updatedCount).toBe(1)
+    expect(res.removedCount).toBe(0)
+    expect(res.markdown).toContain('## Updated Cards')
+    expect(res.markdown).toContain('### [B1] Sub\n> [Sub-canvas: b.canvas]\n> sub body')
+    expect(res.markdown).not.toContain('[Sub-canvas: a.canvas]')
+
+    // Adding a sub-canvas link to a plain text card also counts as an update
+    const plainBefore: CanvasDoc = { nodes: [card('n1', 'A1', 'Root', 'body')], edges: [] }
+    const linkedAfter: CanvasDoc = {
+      nodes: [{ ...card('n1', 'A1', 'Root', 'body'), type: 'file', file: 'x.canvas' }],
+      edges: []
+    }
+    const linkedRes = compileCanvasDiffToMarkdown(plainBefore, linkedAfter, { canvasName: 'Plan' })
+    expect(linkedRes.hasChanges).toBe(true)
+    expect(linkedRes.updatedCount).toBe(1)
+    expect(linkedRes.markdown).toContain('### [A1] Root\n> [Sub-canvas: x.canvas]\n> body')
   })
 })

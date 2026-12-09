@@ -8,13 +8,14 @@
   - `pnpm typecheck` — runs `tsconfig.node.json` and `tsconfig.web.json`
   - `pnpm test` — runs `vitest run`
   - `pnpm build` — builds `main`, `preload`, and `renderer` bundles
+  - `node scripts/visual-audit.mjs` — captures headless Electron (`show: false`) visual QA screenshots into gitignored `misc/visual-audit/`
   - `pnpm package:win` — builds and packages Windows x64 portable `.zip` into `release/` via `electron-builder.yml`
 
 ## Directory Map
 
 - `src/shared/` — pure TypeScript (no DOM, Electron, or `fs`):
   - `types.ts` — JSON Canvas (`CanvasDoc`), CID helpers (`[A-Z](0..999)`), and settings types/defaults (feed templates live in `src/shared/i18n/index.ts`)
-  - `compiler.ts` — adaptive Markdown compiler (pure trees -> indented outline; DAG/cycles -> Mermaid `flowchart LR` + Kahn layers + neighborhood); every card body is fully blockquote-isolated (`> `), the skeleton is strictly English, and it supports selection-scoped (`selectedNodeIds` normalized + edge-endpoint filtering) and diff (`compileCanvasDiffToMarkdown`, id-first/cid-fallback) compilation
+  - `compiler.ts` — adaptive Markdown compiler (pure trees -> indented outline; DAG/cycles -> Mermaid `flowchart LR` + Kahn layers + neighborhood); every card body is fully blockquote-isolated (`> `), linked `.canvas` sub-canvas cards emit `> [Sub-canvas: <file>]`, the skeleton is strictly English, and it supports selection-scoped (`selectedNodeIds`) and diff (`compileCanvasDiffToMarkdown`, id-first/cid-fallback) compilation
   - `edgeRouter.ts` — pure edge router (port locking, port spreading, parallel separation, obstacle bypass)
   - `alignmentGuides.ts` — smart guide snapping with hysteresis detachment protection & snap-on-drop grid helpers
   - `canvasLayout.ts` — pure layered DAG/grid auto-layout, card size estimation, bounds, port inference, and visible-strip FitView math
@@ -35,7 +36,7 @@
   - `fs/` — workspace filesystem services:
     - `pathGuard.ts` — `assertInsideWorkspace`, `atomicWriteFileSync`, filename sanitizers
     - `starterCanvas.ts` — starter & empty `CanvasDoc` builders
-    - `canvasFiles.ts` — `.canvas` CRUD, duplicate/rename, compiled Markdown & snapshot rotation
+    - `canvasFiles.ts` — `.canvas` CRUD, duplicate/rename, per-canvas compiled Markdown (`.workbench/out/<canvas>.md` + `latest.md` mirror) & snapshot rotation
     - `workspaceFiles.ts` — workspace directory listing, bounded BFS search, text/image/binary read & file CRUD
     - `gitService.ts` — `git status` summary & per-file/untracked diff
     - `sessionState.ts` — `.workbench/state.json` live active-canvas state for CLI discovery
@@ -54,8 +55,8 @@
     - `slices/workspaceSlice.ts` — workspace lifecycle, canvas CRUD, debounced autosave
     - `slices/canvasSlice.ts` — graph mutations, clipboard, undo/redo (50-step stack)
     - `slices/dockSlice.ts` — right-dock multi-tab state
-    - `slices/uiSettingsSlice.ts` — theme, settings `localStorage` persistence, modals, toasts
-    - `terminalDraftStore.ts` — per-terminal-tab composer drafts (`sessionStorage`) + newest-first recall history (cap 30, consecutive dedupe); `reconcileTabs()` drops drafts for closed tabs
+    - `slices/uiSettingsSlice.ts` — theme, settings persistence (via `lib/storage.ts` Tier-1 global keys), modals, toasts
+    - `terminalDraftStore.ts` — per-terminal-tab composer drafts & independent floating composer geometry (`expanded`, orb/bar coordinates, custom bar width) persisted in `sessionStorage` via `lib/storage.ts` Tier-3 keys + newest-first recall history (cap 30, consecutive dedupe); `reconcileTabs()` purges closed tabs
     - `i18n.ts` — store-safe `tIn(locale, key, params)` translator (imports only `@shared/i18n`, never `workbenchStore`, so store slices stay free of ESM cycles)
   - `components/`:
     - `CanvasView.tsx` — ReactFlow host, smart-guide drag interception, focus/fitView effects; clickable sub-canvas breadcrumb pill fed by `canvasBreadcrumbs`
@@ -65,10 +66,12 @@
     - `ui/primitives.tsx` — shared `Button` / `Tooltip` / `Toggle` primitives
     - `right-dock/` — `RightDock.tsx`, `FileExplorerPane.tsx`, `FileViewerPane.tsx`, `BrowserPane.tsx`, `CompilePreviewPane.tsx`, `GitReviewPane.tsx`, `NewTabLauncher.tsx`
   - `lib/ime.ts` — CJK IME composition guard
+  - `lib/storage.ts` — canonical 3-tier persistence key registry (`STORAGE_KEYS.global` in `localStorage`, workspace FS in `src/main/fs`, `STORAGE_KEYS.session` in `sessionStorage`) & safe non-throwing helpers
   - `lib/utils.ts` — `cn()` class-name merge helper
   - `lib/compileFeed.ts` — shared `normalizePathKey`, `toCompileOptions`, and `formatDiffSummary` helpers used by quick-feed and the compile preview
   - `lib/i18n.ts` — renderer i18n helper: `getActiveLocale()`, imperative `t()`, and the `useT()` hook that subscribes to `settings.locale` so switching language re-renders the whole UI instantly
-- `tests/` — Vitest suites for `shared`, `i18n` (key parity, locale resolution, interpolation, templates), `canvasCodec`, `src/main/fs`, `canvasMutation`, `src/cli`, and `updater`
+- `scripts/visual-audit*.{mjs,cjs}` — zero-dependency headless Electron (`show: false`) visual QA screenshot runner outputting PNGs into `misc/visual-audit/`
+- `tests/` — Vitest suites: `alignmentGuides`, `canvasCodec`, `canvasMutation`, `cli`, `compiler`, `edgeRouter`, `i18n`, `storage`, `updater`, `workspaceFs`
 - `build/portable/` & `electron-builder.yml` — Windows x64 portable `.zip` packaging config, root `workhome.cmd` / `WorkHomeHelper.cmd` wrappers, and portable quickstart (`使用说明.txt`)
 - `README.md`, `README.en.md`, `docs/assets/`, `LICENSE`, `NOTICE`, `CHANGELOG.md` — bilingual project documentation, adaptive dark/light README screenshots & demo GIF, Apache-2.0 license & attribution notice, and release changelog
 
@@ -85,7 +88,9 @@
 | Markdown compilation or quick-feed templates | `src/shared/compiler.ts`, `src/shared/i18n/index.ts` (feed templates), `src/renderer/src/lib/compileFeed.ts`, `src/renderer/src/App.tsx`, `src/renderer/src/components/right-dock/CompilePreviewPane.tsx` |
 | UI localization, adding a message, language switch | `src/shared/i18n/zh-CN.ts`, `src/shared/i18n/en.ts`, `src/shared/i18n/index.ts`, `src/renderer/src/lib/i18n.ts`, `src/renderer/src/store/i18n.ts` (store-safe `tIn`), `SettingsDialog.tsx` |
 | `.canvas` sub-canvas link cards & breadcrumb navigation | `src/renderer/src/store/canvasCodec.ts`, `src/renderer/src/store/slices/workspaceSlice.ts`, `CardNode.tsx`, `CanvasView.tsx` |
-| Terminal bottom native composer (voice/IME input, per-tab drafts) | `src/renderer/src/components/TerminalComposer.tsx`, `src/renderer/src/store/terminalDraftStore.ts`, `TerminalPane.tsx`, `SettingsDialog.tsx` |
+| Terminal floating composer (voice/IME input, per-tab drafts & independent geometry/width) | `src/renderer/src/components/TerminalComposer.tsx`, `src/renderer/src/store/terminalDraftStore.ts`, `src/renderer/src/lib/storage.ts`, `TerminalPane.tsx`, `SettingsDialog.tsx` |
+| Persistence keys & 3-tier storage helpers | `src/renderer/src/lib/storage.ts`, `src/renderer/src/store/slices/uiSettingsSlice.ts`, `src/renderer/src/store/terminalDraftStore.ts`, `src/renderer/src/App.tsx` |
+| Headless visual regression screenshot audit | `scripts/visual-audit.mjs`, `scripts/visual-audit-main.cjs`, `scripts/visual-audit-preload.cjs` |
 | Workspace files, search, Git diff, IPC channels | `src/main/fs/*`, `src/main/index.ts`, `src/preload/index.ts` |
 | Right dock tabs, built-in browser, file viewer, terminal | `src/renderer/src/store/slices/dockSlice.ts`, `src/renderer/src/components/right-dock/*`, `TerminalPane.tsx`, `src/main/ptyManager.ts` |
 | Layout, CSS tokens, themes, persisted settings | `src/renderer/src/App.tsx`, `src/renderer/src/index.css`, `src/renderer/src/store/slices/uiSettingsSlice.ts`, `SettingsDialog.tsx` |

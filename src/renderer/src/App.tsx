@@ -6,6 +6,7 @@ import type { FeedScopeMode } from '@shared/types'
 import { getLocalizedInjectionTemplates } from '@shared/i18n'
 import { useWorkbenchStore } from '@/store/workbenchStore'
 import { formatDiffSummary, normalizePathKey, toCompileOptions } from '@/lib/compileFeed'
+import { STORAGE_KEYS, readLocalNumber, writeLocalNumber } from '@/lib/storage'
 import { WorkspaceSidebar } from '@/components/WorkspaceSidebar'
 import { CanvasView } from '@/components/CanvasView'
 import { RightDock, type RightDockHandle } from '@/components/right-dock/RightDock'
@@ -15,20 +16,14 @@ import { Button, Tooltip, TooltipProvider } from '@/components/ui/primitives'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
 
-const SIDEBAR_WIDTH_KEY = 'wb-sidebar-width-px'
-const RIGHT_DOCK_WIDTH_KEY = 'wb-terminal-width-px'
+const SIDEBAR_WIDTH_KEY = STORAGE_KEYS.global.sidebarWidth
+const RIGHT_DOCK_WIDTH_KEY = STORAGE_KEYS.global.rightDockWidth
 const DEFAULT_SIDEBAR_WIDTH = 220
 const DEFAULT_RIGHT_DOCK_WIDTH = 460
 const FULLSCREEN_SNAP_MARGIN = 56
 
 function readStoredPx(key: string, fallback: number, min: number, max: number): number {
-  try {
-    const raw = Number(localStorage.getItem(key))
-    if (Number.isFinite(raw) && raw >= min && raw <= max) return Math.round(raw)
-  } catch {
-    // ignore
-  }
-  return fallback
+  return Math.round(readLocalNumber(key, fallback, min, max))
 }
 
 export function App(): React.JSX.Element {
@@ -118,11 +113,7 @@ export function App(): React.JSX.Element {
           const delta = dockOnRight ? dx : -dx
           const next = Math.max(168, Math.min(maxSide, initialSidebar + delta))
           setSidebarWidth(next)
-          try {
-            localStorage.setItem(SIDEBAR_WIDTH_KEY, String(Math.round(next)))
-          } catch {
-            // ignore
-          }
+          writeLocalNumber(SIDEBAR_WIDTH_KEY, Math.round(next))
         } else {
           const delta = dockOnRight ? -dx : dx
           const rawNext = initialRight + delta
@@ -135,11 +126,7 @@ export function App(): React.JSX.Element {
           }
           const next = Math.max(280, Math.min(window.innerWidth, rawNext))
           setRightDockWidth(next)
-          try {
-            localStorage.setItem(RIGHT_DOCK_WIDTH_KEY, String(Math.round(next)))
-          } catch {
-            // ignore
-          }
+          writeLocalNumber(RIGHT_DOCK_WIDTH_KEY, Math.round(next))
         }
       }
 
@@ -446,11 +433,7 @@ export function App(): React.JSX.Element {
                 onPointerDown={(e) => startDrag('sidebar', e)}
                 onDoubleClick={() => {
                   setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)
-                  try {
-                    localStorage.setItem(SIDEBAR_WIDTH_KEY, String(DEFAULT_SIDEBAR_WIDTH))
-                  } catch {
-                    // ignore
-                  }
+                  writeLocalNumber(SIDEBAR_WIDTH_KEY, DEFAULT_SIDEBAR_WIDTH)
                 }}
                 className={cn(
                   'absolute top-0 bottom-0 z-30 w-[5px] cursor-col-resize bg-transparent transition-colors hover:bg-[var(--border-strong)]/70',
@@ -486,11 +469,7 @@ export function App(): React.JSX.Element {
                 onPointerDown={(e) => startDrag('rightDock', e)}
                 onDoubleClick={() => {
                   setRightDockWidth(DEFAULT_RIGHT_DOCK_WIDTH)
-                  try {
-                    localStorage.setItem(RIGHT_DOCK_WIDTH_KEY, String(DEFAULT_RIGHT_DOCK_WIDTH))
-                  } catch {
-                    // ignore
-                  }
+                  writeLocalNumber(RIGHT_DOCK_WIDTH_KEY, DEFAULT_RIGHT_DOCK_WIDTH)
                 }}
                 className={cn(
                   'absolute top-0 bottom-0 z-40 w-[5px] cursor-col-resize bg-transparent transition-colors hover:bg-[var(--border-strong)]/80',
