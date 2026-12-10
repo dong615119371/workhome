@@ -51,12 +51,6 @@ export function getLocalizedInjectionTemplates(locale: ResolvedLocale): Injectio
       description: translate(locale, 'feed.template.generic.description')
     },
     {
-      id: 'at-ref',
-      name: translate(locale, 'feed.template.atRef.name'),
-      template: translate(locale, 'feed.template.atRef.template'),
-      description: translate(locale, 'feed.template.atRef.description')
-    },
-    {
       id: 'path-only',
       name: translate(locale, 'feed.template.pathOnly.name'),
       template: translate(locale, 'feed.template.pathOnly.template'),

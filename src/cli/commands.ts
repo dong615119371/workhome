@@ -25,12 +25,15 @@ import {
   assertInsideWorkspace,
   createEmptyCanvasDoc,
   duplicateCanvasFile,
+  getCompiledMarkdownPath,
   listWorkspaceCanvases,
+  listWorkspaceDir,
   loadSubCanvasBundle,
   readCanvasFile,
   readWorkspaceSessionState,
   sanitizeCanvasBaseName,
   saveCanvasFile,
+  searchWorkspaceFiles,
   writeCompiledMarkdown
 } from '../main/fs'
 import { withFileLockSync } from '../main/fs/pathGuard'
@@ -150,7 +153,10 @@ function resolveCanvasPath(
   // 3. Explicit env active canvas
   const envActive = env.WORKHOME_ACTIVE_CANVAS?.trim()
   if (envActive) {
-    const safe = assertInsideWorkspace(workspaceFolder, envActive)
+    const candidate = path.isAbsolute(envActive)
+      ? envActive
+      : path.resolve(workspaceFolder, envActive)
+    const safe = assertInsideWorkspace(workspaceFolder, candidate)
     if (fs.existsSync(safe)) return safe
   }
 
@@ -158,7 +164,9 @@ function resolveCanvasPath(
   const session = readWorkspaceSessionState(workspaceFolder)
   if (session?.activeCanvasPath) {
     try {
-      const safe = assertInsideWorkspace(workspaceFolder, session.activeCanvasPath)
+      const raw = session.activeCanvasPath.trim()
+      const candidate = path.isAbsolute(raw) ? raw : path.resolve(workspaceFolder, raw)
+      const safe = assertInsideWorkspace(workspaceFolder, candidate)
       if (fs.existsSync(safe)) return safe
     } catch {
       // ignore stale state
@@ -191,6 +199,7 @@ function parseLayoutDirection(raw?: string): LayoutDirection {
 function readBatchPayload(
   flags: Record<string, string | boolean>,
   cwd: string,
+  workspaceFolder: string,
   stdinText?: string
 ): BatchGraphSpec | null {
   const inlineData = getStringFlag(flags, 'data')
@@ -201,9 +210,10 @@ function readBatchPayload(
   if (inlineData !== undefined) {
     rawJson = inlineData
   } else if (filePath !== undefined) {
-    const resolved = path.resolve(cwd, filePath)
+    const candidate = path.isAbsolute(filePath) ? filePath : path.resolve(cwd, filePath)
+    const resolved = assertInsideWorkspace(workspaceFolder, candidate)
     if (!fs.existsSync(resolved)) {
-      throw new Error(`JSON file not found: ${resolved}`)
+      throw new Error(`JSON file not found inside workspace: ${path.relative(workspaceFolder, resolved)}`)
     }
     rawJson = fs.readFileSync(resolved, 'utf8')
   } else if (useStdin || (stdinText && stdinText.trim().length > 0)) {
@@ -232,6 +242,219 @@ function readBatchPayload(
     throw new Error('Batch JSON field "edges" must be an array')
   }
   return obj as BatchGraphSpec
+}
+
+interface CanvasFileLinkInfo {
+  cid: string
+  title: string
+  rawRef: string
+  kind: 'sub-canvas' | 'file'
+  resolvedPath: string | null
+  exists: boolean
+  outsideWorkspace: boolean
+}
+
+type LinkedSubCanvasInfo = Pick<
+  CanvasFileLinkInfo,
+  'cid' | 'resolvedPath' | 'exists' | 'outsideWorkspace'
+> & { file: string }
+
+interface EnrichedCanvasInfo {
+  name: string
+  fileName: string
+  fullPath: string
+  updatedAt: number
+  nodeCount: number
+  compiledMarkdownPath: string
+  compiledMarkdownExists: boolean
+  isActive: boolean
+  linkedSubCanvases: LinkedSubCanvasInfo[]
+}
+
+/**
+ * `--hidden` is a valueless flag; the shared argv parser treats unknown flags
+ * as value-taking. Normalize only when the next token is not an explicit
+ * boolean value, so `files --hidden docs` keeps `docs` as a positional.
+ */
+function normalizeHiddenArgv(argv: string[]): string[] {
+  return argv.map((token, index) => {
+    if (token !== '--hidden') return token
+    const next = argv[index + 1]
+    const hasExplicitValue =
+      next !== undefined && !next.startsWith('--') && /^(true|false|1|0)$/i.test(next)
+    return hasExplicitValue ? token : '--hidden=true'
+  })
+}
+
+function resolveWorkspaceSubpath(workspaceFolder: string, subpath: string): string {
+  const raw = subpath.trim()
+  if (!raw) return assertInsideWorkspace(workspaceFolder, workspaceFolder)
+  const resolved = path.isAbsolute(raw) ? raw : path.resolve(workspaceFolder, raw)
+  return assertInsideWorkspace(workspaceFolder, resolved)
+}
+
+function readMaxEntriesFlag(
+  flags: Record<string, string | boolean>,
+  fallback: number
+): number {
+  if (flags.max === true) throw new Error('Flag --max expects a positive integer')
+  const raw = getNumberFlag(flags, 'max') ?? fallback
+  if (!Number.isInteger(raw) || raw < 1) {
+    throw new Error('Flag --max expects a positive integer')
+  }
+  return raw
+}
+
+function isHiddenRelPath(relPath: string): boolean {
+  return relPath.split('/').some((seg) => seg.startsWith('.') && seg !== '.')
+}
+
+function resolveWorkspaceFileReference(
+  workspaceFolder: string,
+  fromCanvasPath: string,
+  rawRef: string
+): Pick<CanvasFileLinkInfo, 'resolvedPath' | 'exists' | 'outsideWorkspace'> {
+  const trimmed = rawRef.trim()
+  const candidates = path.isAbsolute(trimmed)
+    ? [trimmed]
+    : [path.resolve(path.dirname(fromCanvasPath), trimmed), path.resolve(workspaceFolder, trimmed)]
+
+  const safeCandidates: string[] = []
+  const seen = new Set<string>()
+  for (const candidate of candidates) {
+    try {
+      const safe = assertInsideWorkspace(workspaceFolder, candidate)
+      const key = process.platform === 'win32' ? safe.toLowerCase() : safe
+      if (seen.has(key)) continue
+      seen.add(key)
+      safeCandidates.push(safe)
+    } catch {
+      // Outside-workspace targets are reported without their resolved path.
+    }
+  }
+
+  if (safeCandidates.length === 0) {
+    return { resolvedPath: null, exists: false, outsideWorkspace: true }
+  }
+
+  for (const safe of safeCandidates) {
+    if (fs.existsSync(safe)) {
+      return { resolvedPath: safe, exists: true, outsideWorkspace: false }
+    }
+  }
+  return { resolvedPath: safeCandidates[0], exists: false, outsideWorkspace: false }
+}
+
+function inspectCanvasFileLinks(
+  workspaceFolder: string,
+  canvasPath: string
+): CanvasFileLinkInfo[] {
+  const safeCanvasPath = assertInsideWorkspace(workspaceFolder, canvasPath)
+  let doc: CanvasDoc
+  try {
+    doc = readCanvasFile(safeCanvasPath, workspaceFolder)
+  } catch {
+    return []
+  }
+
+  const links: CanvasFileLinkInfo[] = []
+  for (const node of doc.nodes ?? []) {
+    if (node.type !== 'file') continue
+    if (typeof node.file !== 'string') continue
+    const rawRef = node.file
+    const trimmed = rawRef.trim()
+    if (!trimmed) continue
+    const { title } = extractNodeTitleAndBody(node)
+    links.push({
+      cid: node['x-wb']?.cid || node.id,
+      title: title || node.label || path.basename(trimmed),
+      rawRef,
+      kind: trimmed.toLowerCase().endsWith('.canvas') ? 'sub-canvas' : 'file',
+      ...resolveWorkspaceFileReference(workspaceFolder, safeCanvasPath, trimmed)
+    })
+  }
+  return links
+}
+
+function toLinkedSubCanvases(links: CanvasFileLinkInfo[]): LinkedSubCanvasInfo[] {
+  return links
+    .filter((link) => link.kind === 'sub-canvas')
+    .map((link) => ({
+      cid: link.cid,
+      file: link.rawRef,
+      resolvedPath: link.resolvedPath,
+      exists: link.exists,
+      outsideWorkspace: link.outsideWorkspace
+    }))
+}
+
+function buildEnrichedCanvases(
+  workspaceFolder: string,
+  canvases: ReadonlyArray<{
+    name: string
+    fileName: string
+    fullPath: string
+    updatedAt: number
+    nodeCount: number
+  }>,
+  activeCanvasPath: string | null
+): EnrichedCanvasInfo[] {
+  return canvases.map((c) => {
+    const fullPath = assertInsideWorkspace(workspaceFolder, c.fullPath)
+    const compiledMarkdownPath = getCompiledMarkdownPath(workspaceFolder, c.name, 'full')
+    const links = inspectCanvasFileLinks(workspaceFolder, fullPath)
+    return {
+      ...c,
+      fullPath,
+      compiledMarkdownPath,
+      compiledMarkdownExists: fs.existsSync(compiledMarkdownPath),
+      isActive: samePath(fullPath, activeCanvasPath),
+      linkedSubCanvases: toLinkedSubCanvases(links)
+    }
+  })
+}
+
+function formatLinkedSubCanvases(links: LinkedSubCanvasInfo[]): string[] {
+  if (links.length === 0) return ['    linked sub-canvases: (none)']
+  return [
+    '    linked sub-canvases:',
+    ...links.map(
+      (link) =>
+        `      - [${link.cid}] ${link.file} -> ${link.resolvedPath ?? '(outside workspace)'} ` +
+        `(${link.outsideWorkspace ? 'outside workspace' : link.exists ? 'exists' : 'missing'})`
+    )
+  ]
+}
+
+function resolveActiveCanvasPath(
+  workspaceFolder: string,
+  flags: Record<string, string | boolean>,
+  env: NodeJS.ProcessEnv
+): string | null {
+  try {
+    const explicit = resolveCanvasPath(
+      workspaceFolder,
+      getStringFlag(flags, 'canvas'),
+      env
+    )
+    return assertInsideWorkspace(workspaceFolder, explicit)
+  } catch {
+    // Fall through to raw session/env hints below.
+  }
+
+  const hints = [env.WORKHOME_ACTIVE_CANVAS, readWorkspaceSessionState(workspaceFolder)?.activeCanvasPath]
+  for (const hint of hints) {
+    const raw = hint?.trim()
+    if (!raw) continue
+    try {
+      const candidate = path.isAbsolute(raw) ? raw : path.resolve(workspaceFolder, raw)
+      const safe = assertInsideWorkspace(workspaceFolder, candidate)
+      if (fs.existsSync(safe)) return safe
+    } catch {
+      // Ignore stale or out-of-workspace state.
+    }
+  }
+  return null
 }
 
 function summarizeDocForRead(canvasPath: string, doc: CanvasDoc): Record<string, unknown> {
@@ -291,7 +514,7 @@ function summarizeDocForRead(canvasPath: string, doc: CanvasDoc): Record<string,
 export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
   const cwd = io.cwd ?? process.cwd()
   const env = io.env ?? process.env
-  const parsed = parseArgv(argv)
+  const parsed = parseArgv(normalizeHiddenArgv(argv))
   const asJson = getBoolFlag(parsed.flags, 'json')
 
   try {
@@ -374,38 +597,107 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
 
     if (resource === 'status') {
       const info = listWorkspaceCanvases(workspaceFolder)
-      const session = readWorkspaceSessionState(workspaceFolder)
-      let activeCanvasPath: string | null = null
-      try {
-        activeCanvasPath = resolveCanvasPath(
-          workspaceFolder,
-          getStringFlag(parsed.flags, 'canvas'),
-          env
-        )
-      } catch {
-        activeCanvasPath = session?.activeCanvasPath ?? null
+      const activeCanvasPath = resolveActiveCanvasPath(workspaceFolder, parsed.flags, env)
+      const canvases = buildEnrichedCanvases(workspaceFolder, info.canvases, activeCanvasPath)
+      let activeCanvas: EnrichedCanvasInfo | null =
+        canvases.find((c) => samePath(c.fullPath, activeCanvasPath)) ?? null
+
+      if (!activeCanvas && activeCanvasPath) {
+        const safeActive = assertInsideWorkspace(workspaceFolder, activeCanvasPath)
+        const name = path.basename(safeActive, path.extname(safeActive))
+        const compiledMarkdownPath = getCompiledMarkdownPath(workspaceFolder, name, 'full')
+        activeCanvas = {
+          name,
+          fileName: path.basename(safeActive),
+          fullPath: safeActive,
+          updatedAt: fs.existsSync(safeActive) ? fs.statSync(safeActive).mtimeMs : 0,
+          nodeCount: 0,
+          compiledMarkdownPath,
+          compiledMarkdownExists: fs.existsSync(compiledMarkdownPath),
+          isActive: true,
+          linkedSubCanvases: toLinkedSubCanvases(
+            inspectCanvasFileLinks(workspaceFolder, safeActive)
+          )
+        }
       }
+
       const payload = {
         version: CLI_VERSION,
         workspaceFolder,
         activeCanvasPath,
-        activeCanvasName: activeCanvasPath
-          ? path.basename(activeCanvasPath, path.extname(activeCanvasPath))
-          : null,
-        canvasCount: info.canvases.length,
-        canvases: info.canvases.map((c) => ({
-          name: c.name,
-          fileName: c.fileName,
-          nodeCount: c.nodeCount,
-          isActive: samePath(c.fullPath, activeCanvasPath)
-        }))
+        activeCanvasName: activeCanvas?.name ?? null,
+        activeCanvas,
+        canvasCount: canvases.length,
+        canvases
       }
       const text = [
         `Workspace: ${workspaceFolder}`,
-        `Active canvas: ${payload.activeCanvasName ?? '(none)'}`,
+        `Active canvas: ${activeCanvas?.name ?? '(none)'}`,
+        ...(activeCanvas
+          ? [
+              `  canvas: ${activeCanvas.fullPath}`,
+              `  markdown: ${activeCanvas.compiledMarkdownPath} (${activeCanvas.compiledMarkdownExists ? 'exists' : 'missing'})`,
+              ...formatLinkedSubCanvases(activeCanvas.linkedSubCanvases).map((line) => `  ${line.trimStart()}`)
+            ]
+          : []),
         `Canvas count: ${payload.canvasCount}`,
-        ...payload.canvases.map(
-          (c) => `  ${c.isActive ? '*' : '-'} ${c.name} (${c.nodeCount} cards)`
+        ...canvases.flatMap((c) => [
+          `  ${c.isActive ? '*' : '-'} ${c.name} (${c.nodeCount} cards)`,
+          `    canvas: ${c.fullPath}`,
+          `    markdown: ${c.compiledMarkdownPath} (${c.compiledMarkdownExists ? 'exists' : 'missing'})`,
+          ...formatLinkedSubCanvases(c.linkedSubCanvases)
+        ])
+      ].join('\n')
+      return { exitCode: 0, stdout: formatOut(payload, asJson, text), stderr: '' }
+    }
+
+    if (resource === 'files') {
+      if (rest.length > 0) {
+        throw new Error('Too many path arguments; usage: workhome files [subpath] [options]')
+      }
+      if (parsed.flags.search === true) throw new Error('Flag --search expects a query')
+      const searchQuery = getStringFlag(parsed.flags, 'search')
+      const showHidden = getBoolFlag(parsed.flags, 'hidden')
+      const max = readMaxEntriesFlag(parsed.flags, searchQuery ? 24 : 200)
+      const workspaceRoot = assertInsideWorkspace(workspaceFolder, workspaceFolder)
+      const subpath = action ? resolveWorkspaceSubpath(workspaceFolder, action) : workspaceRoot
+
+      const fetched = searchQuery !== undefined
+        ? searchWorkspaceFiles(workspaceRoot, searchQuery, max + 1)
+        : listWorkspaceDir(workspaceFolder, subpath, showHidden)
+      const visible = fetched.filter((entry) => showHidden || !isHiddenRelPath(entry.relPath))
+      const truncated = visible.length > max
+      const entries = visible.slice(0, max).map((entry) => {
+        const fullPath = assertInsideWorkspace(workspaceFolder, entry.fullPath)
+        return {
+          name: entry.name,
+          relPath: entry.relPath,
+          fullPath,
+          isDir: entry.isDir,
+          size: entry.size,
+          ext: entry.ext,
+          ...(entry.hasIndexHtml !== undefined ? { hasIndexHtml: entry.hasIndexHtml } : {})
+        }
+      })
+
+      const payload = {
+        workspaceFolder,
+        subpath,
+        search: searchQuery ?? null,
+        hidden: showHidden,
+        max,
+        truncated,
+        count: entries.length,
+        entries
+      }
+      const head = searchQuery !== undefined
+        ? `Search "${searchQuery}" in ${workspaceRoot}:`
+        : `Files in ${subpath}:`
+      const text = [
+        head,
+        `Count: ${entries.length}${truncated ? ` (truncated at ${max})` : ''}`,
+        ...entries.map(
+          (entry) => `  ${entry.isDir ? '[dir] ' : '      '}${entry.relPath} -> ${entry.fullPath}`
         )
       ].join('\n')
       return { exitCode: 0, stdout: formatOut(payload, asJson, text), stderr: '' }
@@ -414,23 +706,52 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
     if (resource === 'canvas') {
       if (action === 'list') {
         const info = listWorkspaceCanvases(workspaceFolder)
-        const session = readWorkspaceSessionState(workspaceFolder)
-        const activePath = env.WORKHOME_ACTIVE_CANVAS || session?.activeCanvasPath || null
-        const items = info.canvases.map((c) => ({
-          ...c,
-          isActive: samePath(c.fullPath, activePath)
-        }))
+        const activePath = resolveActiveCanvasPath(workspaceFolder, parsed.flags, env)
+        const items = buildEnrichedCanvases(workspaceFolder, info.canvases, activePath)
         const text =
           items.length === 0
             ? 'No canvases in this workspace'
             : items
-                .map((c) => `${c.isActive ? '*' : ' '} ${c.name}\t(${c.nodeCount} cards)\t${c.fileName}`)
+                .flatMap((c) => [
+                  `${c.isActive ? '*' : ' '} ${c.name} (${c.nodeCount} cards) [${c.fileName}]`,
+                  `    canvas: ${c.fullPath}`,
+                  `    markdown: ${c.compiledMarkdownPath} (${c.compiledMarkdownExists ? 'exists' : 'missing'})`,
+                  ...formatLinkedSubCanvases(c.linkedSubCanvases)
+                ])
                 .join('\n')
         return {
           exitCode: 0,
           stdout: formatOut({ workspaceFolder, canvases: items }, asJson, text),
           stderr: ''
         }
+      }
+
+      if (action === 'links') {
+        const canvasPath = resolveCanvasPath(
+          workspaceFolder,
+          getStringFlag(parsed.flags, 'canvas') ?? rest[0],
+          env
+        )
+        const safeCanvasPath = assertInsideWorkspace(workspaceFolder, canvasPath)
+        const links = inspectCanvasFileLinks(workspaceFolder, safeCanvasPath)
+        const payload = {
+          workspaceFolder,
+          canvasPath: safeCanvasPath,
+          canvasName: path.basename(safeCanvasPath, path.extname(safeCanvasPath)),
+          linkCount: links.length,
+          links
+        }
+        const text = [
+          `Canvas: ${safeCanvasPath}`,
+          `Links: ${links.length}`,
+          ...links.map(
+            (link) =>
+              `  [${link.cid}] ${link.title || '(untitled)'} | raw=${link.rawRef} | kind=${link.kind} | ` +
+              `resolved=${link.resolvedPath ?? '(outside workspace)'} | exists=${link.exists} | ` +
+              `outsideWorkspace=${link.outsideWorkspace}`
+          )
+        ].join('\n')
+        return { exitCode: 0, stdout: formatOut(payload, asJson, text), stderr: '' }
       }
 
       if (action === 'read' || action === 'inspect') {
@@ -515,7 +836,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
           workspaceFolder,
           path.join(workspaceFolder, candidate)
         )
-        const batch = readBatchPayload(parsed.flags, cwd, io.stdinText)
+        const batch = readBatchPayload(parsed.flags, cwd, workspaceFolder, io.stdinText)
         let doc = createEmptyCanvasDoc()
         let addedCards: unknown[] = []
         let addedEdges: unknown[] = []
@@ -602,7 +923,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
           getStringFlag(parsed.flags, 'canvas') ?? rest[0],
           env
         )
-        const batch = readBatchPayload(parsed.flags, cwd, io.stdinText)
+        const batch = readBatchPayload(parsed.flags, cwd, workspaceFolder, io.stdinText)
         if (!batch) {
           throw new Error(
             'Provide the cards and edges JSON to append via --stdin, --file <path>, or --data <json> (see `workhome schema` for the format)'

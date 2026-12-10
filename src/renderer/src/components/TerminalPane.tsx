@@ -16,6 +16,7 @@ import {
   RotateCw,
   Send
 } from 'lucide-react'
+import { getTerminalColorScheme } from '@shared/terminalThemes'
 import { useWorkbenchStore } from '@/store/workbenchStore'
 import { TerminalComposer } from '@/components/TerminalComposer'
 import { useT } from '@/lib/i18n'
@@ -38,35 +39,6 @@ interface TerminalPaneProps {
   onShellChange?: (shellName: string) => void
 }
 
-// Crisp deep-black native terminal palette (Windows Terminal Campbell-aligned, zero gray haze)
-const TERMINAL_THEME_PAPER: ITheme = {
-  background: '#0c0c0c',
-  foreground: '#f2f2f2',
-  cursor: '#ffffff',
-  cursorAccent: '#0c0c0c',
-  selectionBackground: '#264f78',
-  black: '#0c0c0c',
-  red: '#c50f1f',
-  green: '#13a10e',
-  yellow: '#c19c00',
-  blue: '#2472c8',
-  magenta: '#881798',
-  cyan: '#3a96dd',
-  white: '#cccccc',
-  brightBlack: '#767676',
-  brightRed: '#e74856',
-  brightGreen: '#16c60c',
-  brightYellow: '#f9f1a5',
-  brightBlue: '#3b8eea',
-  brightMagenta: '#b4009e',
-  brightCyan: '#61d6d6',
-  brightWhite: '#f2f2f2'
-}
-
-const TERMINAL_THEME_GRAPHITE: ITheme = {
-  ...TERMINAL_THEME_PAPER
-}
-
 export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPaneProps>(
   function TerminalPane(
     { tabId, visible = true, onQuickFeed, onOpenCompilePreview, onShellChange },
@@ -74,10 +46,13 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
   ) {
     const { t } = useT()
     const workspaceFolder = useWorkbenchStore((s) => s.workspaceFolder)
-    const theme = useWorkbenchStore((s) => s.theme)
     const settings = useWorkbenchStore((s) => s.settings)
     const updateSettings = useWorkbenchStore((s) => s.updateSettings)
     const showToast = useWorkbenchStore((s) => s.showToast)
+    const colorScheme = React.useMemo(
+      () => getTerminalColorScheme(settings.terminalColorScheme),
+      [settings.terminalColorScheme]
+    )
 
     const sectionRef = React.useRef<HTMLElement>(null)
     const containerRef = React.useRef<HTMLDivElement>(null)
@@ -155,9 +130,13 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
       if (!term) return
       const sel = term.getSelection()
       if (!sel) return
-      await navigator.clipboard.writeText(sel)
-      term.clearSelection()
-      showToast(t('terminal.copiedSelection'))
+      try {
+        await navigator.clipboard.writeText(sel)
+        term.clearSelection()
+        showToast(t('terminal.copiedSelection'))
+      } catch {
+        // Ignore clipboard permission/focus failure
+      }
     }, [showToast, t])
 
     const pasteClipboard = React.useCallback(async () => {
@@ -225,6 +204,30 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
       [updateSettings]
     )
 
+    const focusPreferredInput = React.useCallback(() => {
+      const s = useWorkbenchStore.getState()
+      if (s.settingsOpen || s.commandPaletteOpen || s.subCanvasDialogTarget) return
+      const active = document.activeElement as HTMLElement | null
+      if (
+        active &&
+        !active.classList.contains('xterm-helper-textarea') &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.tagName === 'SELECT' ||
+          active.isContentEditable)
+      ) {
+        return
+      }
+      const composerTextarea = sectionRef.current?.querySelector<HTMLTextAreaElement>(
+        'textarea:not(.xterm-helper-textarea)'
+      )
+      if (composerTextarea && composerTextarea.offsetParent !== null) {
+        composerTextarea.focus()
+        return
+      }
+      termRef.current?.focus()
+    }, [])
+
     React.useImperativeHandle(
       ref,
       () => ({
@@ -235,7 +238,7 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
             return false
           }
           void window.workbench.ptyInjectCommand(sid, text, submit)
-          termRef.current?.focus()
+          focusPreferredInput()
           return true
         },
         injectRaw: (text: string) => {
@@ -245,17 +248,17 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
             return
           }
           void window.workbench.ptyWrite(sid, text)
-          termRef.current?.focus()
+          focusPreferredInput()
         },
         restart: () => {
           void startSession(workspaceFolder)
         },
         focus: () => {
-          termRef.current?.focus()
+          focusPreferredInput()
         },
         fit: safeFit
       }),
-      [safeFit, showToast, startSession, t, workspaceFolder]
+      [focusPreferredInput, safeFit, showToast, startSession, t, workspaceFolder]
     )
 
     const attachWebgl = React.useCallback((term: Terminal, enable: boolean) => {
@@ -293,6 +296,7 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
       if (!host) return
 
       const s = useWorkbenchStore.getState()
+      const initialScheme = getTerminalColorScheme(s.settings.terminalColorScheme)
       const term = new Terminal({
         allowProposedApi: true,
         cursorBlink: true,
@@ -304,9 +308,9 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
         letterSpacing: 0,
         customGlyphs: true,
         rescaleOverlappingGlyphs: true,
-        minimumContrastRatio: 1,
+        minimumContrastRatio: initialScheme.isLight ? 4.5 : 1,
         scrollback: 3000,
-        theme: s.theme === 'paper' ? TERMINAL_THEME_PAPER : TERMINAL_THEME_GRAPHITE
+        theme: initialScheme.palette as ITheme
       })
 
       const fitAddon = new FitAddon()
@@ -422,27 +426,29 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
       }
     }, [safeFit])
 
-    // Re-fit when this terminal tab becomes visible again
+    // Re-fit and focus terminal (or expanded composer) when this terminal tab becomes visible
     React.useEffect(() => {
       if (!visible) return
-      const t = setTimeout(() => {
+      const timer = setTimeout(() => {
         safeFit()
+        focusPreferredInput()
       }, 20)
-      return () => clearTimeout(t)
-    }, [visible, safeFit])
+      return () => clearTimeout(timer)
+    }, [visible, safeFit, focusPreferredInput])
 
-    // Live-sync theme & typography settings without restarting shell
+    // Live-sync color scheme & typography settings without restarting shell
     React.useEffect(() => {
       const term = termRef.current
       if (!term) return
-      term.options.theme =
-        theme === 'paper' ? TERMINAL_THEME_PAPER : TERMINAL_THEME_GRAPHITE
+      term.options.theme = colorScheme.palette as ITheme
+      term.options.minimumContrastRatio = colorScheme.isLight ? 4.5 : 1
       term.options.fontFamily = settings.terminalFontFamily
       term.options.fontSize = settings.terminalFontSize
       term.options.lineHeight = settings.terminalLineHeight
+      if (term.rows > 0) term.refresh(0, term.rows - 1)
       safeFit()
     }, [
-      theme,
+      colorScheme,
       settings.terminalFontFamily,
       settings.terminalFontSize,
       settings.terminalLineHeight,
@@ -477,16 +483,54 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
       adjustFontSize(e.deltaY < 0 ? 0.5 : -0.5)
     }
 
+    const handleTerminalMouseDownCapture = (e: React.MouseEvent): void => {
+      if (e.button !== 2) return
+      const mode = useWorkbenchStore.getState().settings.terminalRightClickMode
+      // In 'passthrough' without Shift, let xterm forward the right-button press to TUIs.
+      if (mode === 'passthrough' && !e.shiftKey) return
+      // In 'copy-paste' or 'menu' (or Shift+right-click), prevent xterm from sending a
+      // right-click mouse sequence to TUIs or clearing the active text selection.
+      e.preventDefault()
+      e.stopPropagation()
+      termRef.current?.focus()
+    }
+
+    const handleTerminalContextMenuCapture = (e: React.MouseEvent): void => {
+      // Shift+right-click always opens Workhome's context menu regardless of mode.
+      if (e.shiftKey) return
+      const mode = useWorkbenchStore.getState().settings.terminalRightClickMode
+      if (mode === 'menu') return
+      // Stop Radix ContextMenuTrigger from opening the menu in copy-paste / passthrough modes.
+      e.preventDefault()
+      e.stopPropagation()
+      if (mode === 'copy-paste') {
+        const term = termRef.current
+        if (term?.hasSelection()) {
+          void copySelection()
+        } else {
+          void pasteClipboard()
+        }
+      }
+      // In 'passthrough' mode, xterm already forwarded mousedown/mouseup to the TUI;
+      // suppressing contextmenu keeps the browser/app menu out of the way.
+    }
+
     return (
       <section
         ref={sectionRef}
-        className="relative flex h-full w-full flex-col overflow-hidden bg-[var(--bg-terminal)] text-[#f2f2f2]"
+        style={{
+          backgroundColor: colorScheme.palette.background,
+          color: colorScheme.palette.foreground
+        }}
+        className="relative flex h-full w-full flex-col overflow-hidden"
       >
         <ContextMenu.Root>
           <ContextMenu.Trigger asChild>
             <div
               ref={containerRef}
               onWheel={handleWheel}
+              onMouseDownCapture={handleTerminalMouseDownCapture}
+              onContextMenuCapture={handleTerminalContextMenuCapture}
               className="wb-xterm-host min-h-0 w-full flex-1 overflow-hidden"
               onMouseDown={() => termRef.current?.focus()}
             />

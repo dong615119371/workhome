@@ -40,6 +40,7 @@ export const en: Record<MessageKey, string> = {
   'app.diff.updated': 'updated {count}',
   'app.diff.removed': 'removed {count}',
   'app.diff.edges': 'relations {count}',
+  'app.diff.subs': 'subs {count}',
   'app.tip.expandSidebar': 'Show canvas sidebar (Ctrl+B)',
   'app.aria.expandSidebar': 'Show canvas sidebar',
   'app.tip.expandDock': 'Show work dock (Ctrl+J)',
@@ -153,6 +154,8 @@ export const en: Record<MessageKey, string> = {
   'settings.files.copyPath.absolute': 'Absolute path',
   'settings.files.showHidden.label': 'Show hidden files (starting with .)',
   'settings.files.showHidden.desc': 'Hide dotfiles such as .workbench / .env to keep the tree tidy',
+  'files.toggleHidden.show': 'Show hidden files',
+  'files.toggleHidden.hide': 'Hide dotfiles',
 
   'settings.terminal.fontPreset': 'Terminal font presets',
   'settings.terminal.fontPlaceholder': 'Or type any installed font stack...',
@@ -168,6 +171,20 @@ export const en: Record<MessageKey, string> = {
   'settings.terminal.shell.label': 'Custom default shell',
   'settings.terminal.shell.desc': 'Empty uses PowerShell; accepts pwsh.exe / cmd.exe or an absolute path',
   'settings.terminal.shell.placeholder': 'Leave empty to use the system PowerShell',
+  'settings.terminal.colorScheme.label': 'Terminal color scheme',
+  'settings.terminal.colorScheme.desc':
+    'Switch terminal background and ANSI palette live without restarting',
+  'settings.terminal.colorScheme.campbell': 'Deep Black',
+  'settings.terminal.colorScheme.oneDark': 'One Dark',
+  'settings.terminal.colorScheme.tokyoNight': 'Tokyo Night',
+  'settings.terminal.colorScheme.solarizedDark': 'Solarized Dark',
+  'settings.terminal.colorScheme.paperLight': 'Paper Light',
+  'settings.terminal.rightClick.label': 'Terminal right-click',
+  'settings.terminal.rightClick.desc':
+    'Pass-through lets vim/tmux/TUI handle right-click; Shift+right-click always opens the menu',
+  'settings.terminal.rightClick.menu': 'Context menu',
+  'settings.terminal.rightClick.copyPaste': 'Copy / Paste',
+  'settings.terminal.rightClick.passthrough': 'Pass through',
   'settings.group.appearance': 'Interface & Layout',
   'settings.group.canvasInteraction': 'Canvas & Alignment',
   'settings.group.edges': 'Edges',
@@ -201,7 +218,9 @@ export const en: Record<MessageKey, string> = {
   'settings.compile.maxBody.desc': 'Prevents one long card from blowing up the agent context',
   'settings.compile.templates': 'Feed instruction templates',
   'settings.compile.template.custom': 'Custom template',
-  'settings.compile.template.customPlaceholder': 'Use {abs} (absolute) or {rel} (relative) path',
+  'settings.compile.template.customPlaceholder':
+    'Uses {abs} absolute path by default ({rel} also supported)',
+  'settings.compile.template.customDesc': 'Use your custom feed prompt from Settings',
   'settings.compile.autoSubmit.label': 'Submit automatically after feeding',
   'settings.compile.autoSubmit.desc':
     'When off, only fills the reference into the terminal and waits for your Enter',
@@ -234,7 +253,7 @@ export const en: Record<MessageKey, string> = {
     'The portable build can download a .zip in-app, unzip and replace itself, then restart — without touching your canvas workspace files.',
 
   // ── Injection templates / feed ───────────────────────────────────────
-  'feed.template.generic.name': 'Generic short reference (recommended)',
+  'feed.template.generic.name': 'Standard guide (recommended)',
   'feed.template.generic.template':
     'Please read {abs} first and proceed using its structure and relations. To create a new canvas, propose side-by-side cards, or annotate on the board, run workhome guide first.',
   'feed.template.generic.description':

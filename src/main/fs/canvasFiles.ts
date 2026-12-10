@@ -16,6 +16,16 @@ import {
 } from './pathGuard'
 import { createEmptyCanvasDoc, createStarterCanvasDoc } from './starterCanvas'
 import { ensureWorkbenchGitignore } from './sessionState'
+import { compileCanvasToMarkdown } from '@shared/compiler'
+
+/**
+ * Compiled markdown output variants.
+ *
+ * - `full`     -> `.workbench/out/<canvas>.md` (persistent full mirror)
+ * - `diff`     -> `.workbench/out/<canvas>.diff.md`
+ * - `selected` -> `.workbench/out/<canvas>.selected.md`
+ */
+export type CompiledMarkdownVariant = 'full' | 'diff' | 'selected'
 
 export function ensureWorkspaceReady(folderPath: string, seedIfEmpty = false): WorkspaceInfo {
   fs.mkdirSync(folderPath, { recursive: true })
@@ -89,6 +99,15 @@ export function saveCanvasFile(
     throw new Error('Only .canvas files can be saved')
   }
   atomicWriteFileSync(safePath, JSON.stringify(doc, null, 2))
+  if (workspaceFolder) {
+    // Live continuous compilation: keep `.workbench/out/<canvas>.md` in sync.
+    // Never let a compile edge case break the user's save.
+    try {
+      syncLiveCompiledMarkdown(workspaceFolder, safePath, doc)
+    } catch {
+      // Non-fatal: the `.canvas` file is already persisted.
+    }
+  }
 }
 
 export function createCanvasInWorkspace(
@@ -105,7 +124,7 @@ export function createCanvasInWorkspace(
   }
   const fullPath = path.join(folderPath, candidate)
   const doc = createEmptyCanvasDoc()
-  saveCanvasFile(fullPath, doc)
+  saveCanvasFile(fullPath, doc, folderPath)
   const stat = fs.statSync(fullPath)
   return {
     summary: {
@@ -243,6 +262,42 @@ export function renameCanvasFile(
     )
   }
 
+  if (workspaceFolder) {
+    // Remove the stale compiled outputs of the old canvas name and rebuild
+    // the live markdown for the renamed canvas (plus refreshed parents).
+    try {
+      const oldCanvasName = oldFileName.replace(/\.canvas$/i, '')
+      const newCanvasName = targetName.replace(/\.canvas$/i, '')
+      const collidingSurvivors = findCollidingSurvivingCanvases(
+        workspaceFolder,
+        getCompiledMarkdownPath(workspaceFolder, oldCanvasName, 'full'),
+        [targetPath]
+      )
+      for (const variant of ['full', 'diff', 'selected'] as CompiledMarkdownVariant[]) {
+        const stale = getCompiledMarkdownPath(workspaceFolder, oldCanvasName, variant)
+        // Sanitized old/new names may map to the same output (e.g. `a b` -> `a_b`).
+        if (pathsEqual(stale, getCompiledMarkdownPath(workspaceFolder, newCanvasName, variant))) {
+          continue
+        }
+        // Another surviving canvas in a subfolder shares this basename/output.
+        if (collidingSurvivors.length > 0) continue
+        if (fs.existsSync(stale)) {
+          fs.unlinkSync(stale)
+        }
+      }
+      for (const survivorPath of collidingSurvivors) {
+        compileAndWriteFullMarkdown(workspaceFolder, survivorPath)
+      }
+    } catch {
+      // Non-fatal cleanup error
+    }
+    try {
+      syncLiveCompiledMarkdown(workspaceFolder, targetPath)
+    } catch {
+      // Non-fatal: rename already succeeded.
+    }
+  }
+
   const stat = fs.statSync(targetPath)
   const doc = readCanvasFile(targetPath, workspaceFolder)
   return {
@@ -289,7 +344,8 @@ export function duplicateCanvasFile(
 export function writeCompiledMarkdown(
   workspaceFolder: string,
   canvasName: string,
-  markdown: string
+  markdown: string,
+  variant: CompiledMarkdownVariant = 'full'
 ): CompiledWriteResult {
   const outDir = path.join(workspaceFolder, '.workbench', 'out')
   const historyDir = path.join(outDir, 'history')
@@ -301,8 +357,10 @@ export function writeCompiledMarkdown(
   // Normalize whitespace to '_' so @.workbench/out/<name>.md never splits on spaces in terminal agents
   const safeCanvas = sanitizeCanvasBaseName(canvasName).replace(/\s+/g, '_')
 
-  // Per-canvas output so multiple canvases never overwrite each other
-  const latestPath = path.join(outDir, `${safeCanvas}.md`)
+  // Per-canvas output so multiple canvases never overwrite each other.
+  // `diff` / `selected` variants write their own files and never clobber the
+  // persistent full mirror `<safeCanvas>.md`.
+  const latestPath = getCompiledMarkdownPath(workspaceFolder, canvasName, variant)
   atomicWriteFileSync(latestPath, normalized)
 
   // Backward-compatible mirror of the most recent compile
@@ -347,6 +405,298 @@ export function writeCompiledMarkdown(
     mirrorLatestPath,
     mirrorLatestRelPath
   }
+}
+
+const COMPILED_VARIANT_SUFFIX: Record<CompiledMarkdownVariant, string> = {
+  full: '.md',
+  diff: '.diff.md',
+  selected: '.selected.md'
+}
+
+/**
+ * Resolve the on-disk path of a compiled markdown output for a given canvas
+ * name and variant. Always guarded by the workspace path boundary.
+ */
+export function getCompiledMarkdownPath(
+  workspaceFolder: string,
+  canvasName: string,
+  variant: CompiledMarkdownVariant = 'full'
+): string {
+  const safeCanvas = sanitizeCanvasBaseName(canvasName).replace(/\s+/g, '_')
+  const suffix = COMPILED_VARIANT_SUFFIX[variant] ?? COMPILED_VARIANT_SUFFIX.full
+  const target = path.join(workspaceFolder, '.workbench', 'out', `${safeCanvas}${suffix}`)
+  return assertInsideWorkspace(workspaceFolder, target)
+}
+
+function canvasNameFromPath(canvasPath: string): string {
+  return path.basename(canvasPath).replace(/\.canvas$/i, '')
+}
+
+const SKIPPED_SCAN_DIRS = new Set(['.workbench', 'node_modules', '.git', '.svn'])
+
+/**
+ * Recursively collect every `.canvas` file inside the workspace (bounded).
+ */
+function collectWorkspaceCanvasPaths(
+  workspaceFolder: string,
+  maxDepth = 4,
+  maxFiles = 800
+): string[] {
+  const results: string[] = []
+  const root = path.resolve(workspaceFolder)
+
+  const walk = (dir: string, depth: number): void => {
+    if (depth > maxDepth || results.length >= maxFiles) return
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (results.length >= maxFiles) return
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) {
+        if (SKIPPED_SCAN_DIRS.has(entry.name)) continue
+        if (entry.name.startsWith('.')) continue
+        walk(full, depth + 1)
+      } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.canvas')) {
+        results.push(full)
+      }
+    }
+  }
+
+  walk(root, 0)
+  return results
+}
+
+/**
+ * Resolve the candidate absolute paths a `file` node reference may point to.
+ * Unlike `resolveLinkedCanvasTarget` this does NOT require the target to exist,
+ * so it also detects references to already-deleted canvases.
+ */
+function resolveRefCandidates(
+  workspaceFolder: string,
+  fromCanvasPath: string,
+  rawRef: string
+): string[] {
+  const trimmed = rawRef.trim()
+  if (!trimmed || !trimmed.toLowerCase().endsWith('.canvas')) return []
+  const fromDir = path.dirname(fromCanvasPath)
+  if (path.isAbsolute(trimmed)) return [trimmed]
+  return [path.resolve(fromDir, trimmed), path.resolve(workspaceFolder, trimmed)]
+}
+
+/**
+ * Parse every workspace canvas ONCE and build a reverse map
+ * `targetKey -> parentCanvasPaths[]` (canvases whose `file` nodes reference
+ * the target). Reference matching is name/path based, so it also works when
+ * the referenced canvas no longer exists on disk. BFS cascade can then walk
+ * this in-memory graph instead of rescanning the workspace per level.
+ */
+function buildReverseParentMap(workspaceFolder: string): Map<string, string[]> {
+  const reverse = new Map<string, string[]>()
+
+  for (const candidatePath of collectWorkspaceCanvasPaths(workspaceFolder)) {
+    const parentKey = canonicalCanvasKey(workspaceFolder, candidatePath)
+
+    let doc: CanvasDoc
+    try {
+      doc = readCanvasFile(candidatePath, workspaceFolder)
+    } catch {
+      continue
+    }
+
+    const targetKeys = new Set<string>()
+    for (const node of doc.nodes) {
+      if (node.type !== 'file' || typeof node.file !== 'string') continue
+      for (const candidate of resolveRefCandidates(workspaceFolder, candidatePath, node.file)) {
+        let key: string
+        try {
+          key = canonicalCanvasKey(
+            workspaceFolder,
+            assertInsideWorkspace(workspaceFolder, candidate)
+          )
+        } catch {
+          continue
+        }
+        if (key !== parentKey) targetKeys.add(key)
+      }
+    }
+
+    for (const key of targetKeys) {
+      const parents = reverse.get(key)
+      if (parents) parents.push(candidatePath)
+      else reverse.set(key, [candidatePath])
+    }
+  }
+
+  return reverse
+}
+
+/**
+ * Find surviving canvases (excluding `excludeCanvasPaths`) whose compiled
+ * `full` output path collides with `compiledFullPath` — happens when two
+ * canvases in different folders share a basename (or sanitized name).
+ */
+function findCollidingSurvivingCanvases(
+  workspaceFolder: string,
+  compiledFullPath: string,
+  excludeCanvasPaths: string[]
+): string[] {
+  const excluded = new Set(
+    excludeCanvasPaths.map((p) => canonicalCanvasKey(workspaceFolder, p))
+  )
+  const survivors: string[] = []
+  for (const candidatePath of collectWorkspaceCanvasPaths(workspaceFolder)) {
+    if (excluded.has(canonicalCanvasKey(workspaceFolder, candidatePath))) continue
+    const otherFullPath = getCompiledMarkdownPath(
+      workspaceFolder,
+      canvasNameFromPath(candidatePath),
+      'full'
+    )
+    if (pathsEqual(otherFullPath, compiledFullPath)) survivors.push(candidatePath)
+  }
+  return survivors
+}
+
+/**
+ * Compile a canvas (including its resolved sub-canvas bundle) and write only
+ * the persistent full mirror `.workbench/out/<canvas>.md`.
+ */
+function compileAndWriteFullMarkdown(
+  workspaceFolder: string,
+  canvasPath: string,
+  doc?: CanvasDoc
+): string | null {
+  try {
+    const safePath = assertInsideWorkspace(workspaceFolder, canvasPath)
+    const actualDoc = doc ?? readCanvasFile(safePath, workspaceFolder)
+    const canvasName = canvasNameFromPath(safePath)
+    const subCanvases = loadSubCanvasBundle(workspaceFolder, safePath, actualDoc)
+    const compiled = compileCanvasToMarkdown(actualDoc, {
+      mode: 'concise',
+      canvasName,
+      subCanvases
+    })
+    const outDir = path.join(workspaceFolder, '.workbench', 'out')
+    fs.mkdirSync(outDir, { recursive: true })
+    ensureWorkbenchGitignore(workspaceFolder)
+    const target = getCompiledMarkdownPath(workspaceFolder, canvasName, 'full')
+    atomicWriteFileSync(target, compiled.markdown.replace(/\r\n/g, '\n'))
+    return target
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Refresh the compiled markdown of every workspace canvas that references
+ * `changedCanvasPath` (transitively). A `visited` set prevents infinite loops
+ * on mutual cycles such as `jinn <-> jin`.
+ */
+function refreshParentCanvases(
+  workspaceFolder: string,
+  changedCanvasPath: string
+): string[] {
+  const refreshed: string[] = []
+  const visited = new Set<string>([canonicalCanvasKey(workspaceFolder, changedCanvasPath)])
+  const reverseParentMap = buildReverseParentMap(workspaceFolder)
+  let frontier: string[] = [changedCanvasPath]
+
+  while (frontier.length > 0) {
+    const nextFrontier: string[] = []
+    for (const childPath of frontier) {
+      const parents =
+        reverseParentMap.get(canonicalCanvasKey(workspaceFolder, childPath)) ?? []
+      for (const parentPath of parents) {
+        const key = canonicalCanvasKey(workspaceFolder, parentPath)
+        if (visited.has(key)) continue
+        visited.add(key)
+        const written = compileAndWriteFullMarkdown(workspaceFolder, parentPath)
+        if (written) refreshed.push(written)
+        nextFrontier.push(parentPath)
+      }
+    }
+    frontier = nextFrontier
+  }
+
+  return refreshed
+}
+
+/**
+ * Live continuous compilation: (re)write `.workbench/out/<canvas>.md` for the
+ * given canvas and cascade the refresh to every parent canvas referencing it.
+ *
+ * Only the persistent `full` mirror is touched here — `history/` snapshots and
+ * the `.diff.md` / `.selected.md` variants are never modified.
+ */
+export function syncLiveCompiledMarkdown(
+  workspaceFolder: string,
+  canvasPath: string,
+  doc?: CanvasDoc
+): { fullPath: string; refreshedParents: string[] } {
+  const safeCanvasPath = assertInsideWorkspace(workspaceFolder, canvasPath)
+  const actualDoc = doc ?? readCanvasFile(safeCanvasPath, workspaceFolder)
+  const canvasName = canvasNameFromPath(safeCanvasPath)
+  const subCanvases = loadSubCanvasBundle(workspaceFolder, safeCanvasPath, actualDoc)
+  const compiled = compileCanvasToMarkdown(actualDoc, {
+    mode: 'concise',
+    canvasName,
+    subCanvases
+  })
+
+  const outDir = path.join(workspaceFolder, '.workbench', 'out')
+  fs.mkdirSync(outDir, { recursive: true })
+  ensureWorkbenchGitignore(workspaceFolder)
+  const fullPath = getCompiledMarkdownPath(workspaceFolder, canvasName, 'full')
+  atomicWriteFileSync(fullPath, compiled.markdown.replace(/\r\n/g, '\n'))
+
+  const refreshedParents = refreshParentCanvases(workspaceFolder, safeCanvasPath)
+  return { fullPath, refreshedParents }
+}
+
+/**
+ * Remove the derived compiled markdown outputs (`.md`, `.diff.md`,
+ * `.selected.md`) of a canvas that has been trashed / deleted, and refresh the
+ * markdown of every remaining canvas that referenced it.
+ */
+export function cleanupCompiledMarkdownForCanvas(
+  workspaceFolder: string,
+  canvasPath: string
+): { removedPaths: string[]; refreshedParents: string[] } {
+  const safeCanvasPath = assertInsideWorkspace(workspaceFolder, canvasPath)
+  const canvasName = canvasNameFromPath(safeCanvasPath)
+  const removedPaths: string[] = []
+
+  // A surviving canvas in another folder may share this basename/output path;
+  // unlinking here would delete its live markdown, so preserve + refresh it.
+  const collidingSurvivors = findCollidingSurvivingCanvases(
+    workspaceFolder,
+    getCompiledMarkdownPath(workspaceFolder, canvasName, 'full'),
+    [safeCanvasPath]
+  )
+
+  if (collidingSurvivors.length === 0) {
+    for (const variant of ['full', 'diff', 'selected'] as CompiledMarkdownVariant[]) {
+      const target = getCompiledMarkdownPath(workspaceFolder, canvasName, variant)
+      try {
+        if (fs.existsSync(target)) {
+          fs.unlinkSync(target)
+          removedPaths.push(target)
+        }
+      } catch {
+        // Non-fatal cleanup error
+      }
+    }
+  } else {
+    for (const survivorPath of collidingSurvivors) {
+      compileAndWriteFullMarkdown(workspaceFolder, survivorPath)
+    }
+  }
+
+  const refreshedParents = refreshParentCanvases(workspaceFolder, safeCanvasPath)
+  return { removedPaths, refreshedParents }
 }
 
 export function listCompiledSnapshots(workspaceFolder: string): CompiledSnapshotItem[] {

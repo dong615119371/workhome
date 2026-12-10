@@ -40,7 +40,6 @@ export const SemanticEdge = React.memo(function SemanticEdge({
   const flowNodes = useNodes<WorkbenchNode>()
   const allEdges = useWorkbenchStore((s) => s.edges)
   const edgeStyle = useWorkbenchStore((s) => s.settings.edgeStyle)
-  const edgePortMode = useWorkbenchStore((s) => s.settings.edgePortMode)
 
   const activeEdgeId = useWorkbenchStore((s) => s.activeEdgeId)
   const setActiveEdgeId = useWorkbenchStore((s) => s.setActiveEdgeId)
@@ -127,11 +126,10 @@ export const SemanticEdge = React.memo(function SemanticEdge({
 
     return routeCanvasEdge(currentSpec, nodeBoxes, edgeSpecs, {
       style: edgeStyle,
-      portMode: edgePortMode
+      portMode: 'locked'
     })
   }, [
     allEdges,
-    edgePortMode,
     edgeStyle,
     flowNodes,
     id,

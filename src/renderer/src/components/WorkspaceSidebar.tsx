@@ -75,11 +75,9 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
     await renameCanvas(filePath, trimmed)
   }
 
-  const copyCanvasPath = (fullPath: string, fileName: string): void => {
-    const mode = useWorkbenchStore.getState().settings.copyPathMode
-    const text = mode === 'absolute' ? fullPath : fileName
-    void navigator.clipboard.writeText(text)
-    showToast(mode === 'absolute' ? t('sidebar.copiedAbs') : t('sidebar.copiedRel'))
+  const copyCanvasPath = (fullPath: string): void => {
+    void navigator.clipboard.writeText(fullPath)
+    showToast(t('sidebar.copiedAbs'))
   }
 
   return (
@@ -285,7 +283,7 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
                           </ContextMenu.Item>
                           <ContextMenu.Separator className="my-1 h-px bg-[var(--border-subtle)]" />
                           <ContextMenu.Item
-                            onSelect={() => copyCanvasPath(c.fullPath, c.fileName)}
+                            onSelect={() => copyCanvasPath(c.fullPath)}
                             className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
                           >
                             <Copy className="h-3.5 w-3.5 shrink-0 opacity-70" />

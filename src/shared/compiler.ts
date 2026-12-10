@@ -229,10 +229,18 @@ class SubGraphTracker {
     return stripCanvasExtension(sanitizeSubLabel(raw)) || entry.key
   }
 
-  formatHeading(item: QueuedSubGraph, suffix?: string): string {
+  formatHeading(
+    item: QueuedSubGraph,
+    suffix?: string,
+    linkedFromCids?: readonly string[]
+  ): string {
     const lineage = item.depth >= 2 ? ` (${item.parentLabel}'s sub)` : ''
     const extra = suffix ? ` ${suffix}` : ''
-    return `### ${item.id}: ${item.label}${lineage}${extra}`
+    const linkedFrom =
+      linkedFromCids && linkedFromCids.length > 0
+        ? ` (linked from ${linkedFromCids.map((cid) => `[${cid}]`).join(', ')})`
+        : ''
+    return `### ${item.id}: ${item.label}${lineage}${extra}${linkedFrom}`
   }
 
   hasAssigned(key: string): boolean {
@@ -993,10 +1001,14 @@ function renderDiffCard(
   nodeById: Map<string, NormalizedNode>,
   maxBodyChars: number,
   headingOffset = 0,
-  formatSubMarker: SubMarkerFormatter = defaultSubMarkerFormatter
+  formatSubMarker: SubMarkerFormatter = defaultSubMarkerFormatter,
+  previousCid?: string
 ): string {
+  // Card IDs can be renumbered while the internal node id stays put. Surface the old
+  // ID right after the new one so Agents can still trace references from older feeds.
+  const renameNote = previousCid ? ` (renamed from [${previousCid}])` : ''
   const lines: string[] = [
-    `${mdHeading(3, headingOffset)} [${node.cid}] ${node.title}${node.tag ? ` #${node.tag}` : ''}`
+    `${mdHeading(3, headingOffset)} [${node.cid}]${renameNote} ${node.title}${node.tag ? ` #${node.tag}` : ''}`
   ]
 
   if (node.body) {
@@ -1046,6 +1058,13 @@ interface SingleDocDiffResult {
   edgeDeltaCount: number
 }
 
+/** A card that changed in place between two documents. */
+interface DiffCardChange {
+  node: NormalizedNode
+  /** CID the card carried in the previous document (only set on CID renames). */
+  previousCid?: string
+}
+
 function computeSingleDocDiff(
   prevDoc: CanvasDoc,
   nextDoc: CanvasDoc,
@@ -1060,7 +1079,7 @@ function computeSingleDocDiff(
   const prevByCid = new Map<string, NormalizedNode>(prev.nodes.map((n) => [n.cid, n]))
   const matchedPrev = new Set<NormalizedNode>()
   const added: NormalizedNode[] = []
-  const updated: NormalizedNode[] = []
+  const updated: DiffCardChange[] = []
 
   for (const node of next.nodes) {
     const before = prevById.get(node.id) ?? prevByCid.get(node.cid)
@@ -1069,8 +1088,11 @@ function computeSingleDocDiff(
       continue
     }
     matchedPrev.add(before)
-    if (cardDigest(before) !== cardDigest(node)) {
-      updated.push(node)
+    // A CID renumber on an otherwise identical card still counts as an update:
+    // Agents holding the old ID need to learn the card now answers to a new one.
+    const renamed = before.cid !== node.cid
+    if (renamed || cardDigest(before) !== cardDigest(node)) {
+      updated.push(renamed ? { node, previousCid: before.cid } : { node })
     }
   }
 
@@ -1117,8 +1139,16 @@ function computeSingleDocDiff(
   if (updated.length > 0) {
     sections.push(
       `${h2} Updated Cards\n${updated
-        .map((n) =>
-          renderDiffCard(n, next.edges, next.nodeById, maxBodyChars, headingOffset, formatSubMarker)
+        .map((change) =>
+          renderDiffCard(
+            change.node,
+            next.edges,
+            next.nodeById,
+            maxBodyChars,
+            headingOffset,
+            formatSubMarker,
+            change.previousCid
+          )
         )
         .join('\n\n')}`
     )
@@ -1159,6 +1189,27 @@ interface ReachableSubInfo {
   parentLabel: string
   depth: number
   ancestors: Set<string>
+}
+
+/**
+ * Map sub-canvas key -> CIDs of the current root cards that link to it.
+ * Used to anchor `### Sub<n>: <label> (diff)` sections back to their parent card.
+ */
+function collectRootLinkCids(
+  rootDoc: CanvasDoc,
+  bundle: SubCanvasBundle
+): Map<string, string[]> {
+  const result = new Map<string, string[]>()
+  const normalized = normalizeDoc(rootDoc)
+  for (const node of normalized.nodes) {
+    if (!node.linkedCanvasFile) continue
+    const targetKey = bundle.refMap[`${bundle.rootKey}::${node.linkedCanvasFile.trim()}`]
+    if (!targetKey || targetKey === bundle.rootKey) continue
+    const list = result.get(targetKey) ?? []
+    if (!list.includes(node.cid)) list.push(node.cid)
+    result.set(targetKey, list)
+  }
+  return result
 }
 
 function collectReachableSubCanvases(
@@ -1254,6 +1305,9 @@ export function compileCanvasDiffToMarkdown(
   let subCanvasChangedCount = 0
 
   if (tracker && options.subCanvases) {
+    // Root cards that link each sub-canvas, so diff blocks can name their parent card.
+    const rootLinkCids = collectRootLinkCids(nextDoc, options.subCanvases)
+
     // 1. Expand any sub-canvases referenced by added/updated root cards (and their nested subs).
     let idx = 0
     while (idx < tracker.queue.length) {
@@ -1352,7 +1406,9 @@ export function compileCanvasDiffToMarkdown(
           2,
           subFormatter
         )
-        subBlocks.push(`${tracker.formatHeading(item, '(diff)')}\n${subDiff.sections.join('\n\n')}`)
+        subBlocks.push(
+          `${tracker.formatHeading(item, '(diff)', rootLinkCids.get(info.key))}\n${subDiff.sections.join('\n\n')}`
+        )
 
         // Any newly added/updated card inside the sub-canvas that points to a deeper sub gets expanded too.
         while (idx < tracker.queue.length) {

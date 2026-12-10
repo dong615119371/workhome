@@ -50,7 +50,8 @@ export interface WorkbenchApi {
   writeCompiledMarkdown: (
     workspaceFolder: string,
     canvasName: string,
-    markdown: string
+    markdown: string,
+    variant?: 'full' | 'diff' | 'selected'
   ) => Promise<CompiledWriteResult>
 
   listWorkspaceDir: (
@@ -114,8 +115,8 @@ const api: WorkbenchApi = {
     ipcRenderer.invoke('fs:renameEntry', oldPath, newName),
   saveWorkspaceFile: (targetPath, content) =>
     ipcRenderer.invoke('fs:saveFile', targetPath, content),
-  writeCompiledMarkdown: (workspaceFolder, canvasName, markdown) =>
-    ipcRenderer.invoke('workspace:writeCompiledMarkdown', workspaceFolder, canvasName, markdown),
+  writeCompiledMarkdown: (workspaceFolder, canvasName, markdown, variant) =>
+    ipcRenderer.invoke('workspace:writeCompiledMarkdown', workspaceFolder, canvasName, markdown, variant),
 
   listWorkspaceDir: (workspaceFolder, targetDir, showHidden) =>
     ipcRenderer.invoke('fs:listDir', workspaceFolder, targetDir, showHidden),

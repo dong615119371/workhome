@@ -191,22 +191,18 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
     )
 
     const handleCopyPath = React.useCallback(
-      (fullPath: string, relPath: string) => {
-        const mode = useWorkbenchStore.getState().settings.copyPathMode
-        const text = mode === 'absolute' ? fullPath : relPath
-        void navigator.clipboard.writeText(text)
-        showToast(mode === 'absolute' ? t('dock.toast.copiedAbs') : t('dock.toast.copiedRel'))
+      (fullPath: string) => {
+        void navigator.clipboard.writeText(fullPath)
+        showToast(t('dock.toast.copiedAbs'))
       },
       [showToast, t]
     )
 
     const handleSendEntryToCanvas = React.useCallback(
       (entry: WorkspaceFileEntry) => {
-        const mode = useWorkbenchStore.getState().settings.copyPathMode
-        const displayPath = mode === 'absolute' ? entry.fullPath : entry.relPath
         addCardAt(260 + Math.random() * 80, 180 + Math.random() * 60, {
           title: entry.name,
-          body: `${entry.isDir ? t('dock.card.dirLabel') : t('dock.card.fileLabel')}：\`${displayPath}\``
+          body: `${entry.isDir ? t('dock.card.dirLabel') : t('dock.card.fileLabel')}：\`${entry.fullPath}\``
         })
         showToast(t('dock.toast.entrySent', { name: entry.name }))
       },

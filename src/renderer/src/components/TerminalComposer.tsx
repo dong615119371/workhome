@@ -240,20 +240,11 @@ export function TerminalComposer({
       return
     }
     pushHistory(tabId, text)
-    if (settings.terminalComposerClearOnStage) {
-      clearDraft(tabId)
-      browseIndexRef.current = null
-      liveDraftRef.current = ''
-    }
+    clearDraft(tabId)
+    browseIndexRef.current = null
+    liveDraftRef.current = ''
     focusComposer()
-  }, [
-    clearDraft,
-    focusComposer,
-    onStage,
-    pushHistory,
-    settings.terminalComposerClearOnStage,
-    tabId
-  ])
+  }, [clearDraft, focusComposer, onStage, pushHistory, tabId])
 
   // Dragging for the collapsed orb (2D free move per tab; click expands).
   const handleOrbPointerDown = (e: React.PointerEvent<HTMLButtonElement>): void => {

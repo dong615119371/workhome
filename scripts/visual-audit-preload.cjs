@@ -25,15 +25,10 @@ function seedInitialState() {
       scrollMode: 'zoom',
       canvasDragMode: 'pan',
       autoCollapseOnZoom: true,
-      snapToGrid: false,
       gridSnapMode: 'drop',
-      gridSize: 20,
       smartGuides: true,
       edgeStyle: 'bezier',
-      edgePortMode: 'locked',
       dockSide: 'right',
-      openWebFilesInBrowser: true,
-      copyPathMode: 'absolute',
       showHiddenFiles: true,
       terminalFontFamily: '"Maple Mono Normal NF CN", "JetBrainsMono NF", Consolas, monospace',
       terminalFontSize: 13.5,
@@ -41,12 +36,12 @@ function seedInitialState() {
       // Hidden windows have no GPU surface worth using; DOM renderer keeps the
       // terminal crisp and silent in screenshots.
       terminalUseWebgl: false,
+      terminalColorScheme: 'campbell',
+      terminalRightClickMode: 'menu',
       terminalShell: '',
       // Force the floating composer orb on so screenshot 06 always exists.
       terminalComposerEnabled: true,
       terminalComposerSendKey: 'ctrl-enter',
-      terminalComposerClearOnStage: true,
-      compileMode: 'concise',
       feedScopeMode: 'full',
       maxBodyChars: 1200,
       injectionTemplateId: 'generic',
@@ -340,11 +335,14 @@ const mockApi = {
   createWorkspaceFolder: async (_parentDir, name) => makeFileEntry(name, true),
   renameWorkspaceEntry: async (_oldPath, newName) => makeFileEntry(newName),
   saveWorkspaceFile: async () => ({ ok: true }),
-  writeCompiledMarkdown: async (_workspaceFolder, canvasName) => ({
-    latestPath: `${WORKSPACE_FOLDER}\\compiled\\${canvasName}.latest.md`,
-    latestRelPath: `compiled/${canvasName}.latest.md`,
-    snapshotPath: `${WORKSPACE_FOLDER}\\compiled\\snapshots\\mock.md`
-  }),
+  writeCompiledMarkdown: async (_workspaceFolder, canvasName, _markdown, variant = 'full') => {
+    const suffix = variant === 'diff' ? '.diff.md' : variant === 'selected' ? '.selected.md' : '.md'
+    return {
+      latestPath: `${WORKSPACE_FOLDER}\\.workbench\\out\\${canvasName}${suffix}`,
+      latestRelPath: `.workbench/out/${canvasName}${suffix}`,
+      snapshotPath: `${WORKSPACE_FOLDER}\\.workbench\\out\\history\\mock.md`
+    }
+  },
 
   listWorkspaceDir: async () => [],
   searchWorkspaceFiles: async () => [],
@@ -375,7 +373,7 @@ const mockApi = {
   // App / updater
   getAppMeta: async () => ({
     name: 'Workhome',
-    version: '0.4.3',
+    version: '0.4.4',
     isPackaged: false,
     platform: 'win32',
     arch: 'x64',
@@ -383,17 +381,17 @@ const mockApi = {
   }),
   checkForUpdates: async () => ({
     status: 'up-to-date',
-    currentVersion: '0.4.3',
+    currentVersion: '0.4.4',
     repoSlug: 'dong615119371/workhome',
     checkedAt: Date.now()
   }),
   downloadUpdate: async (release) => ({
     status: 'downloaded',
-    version: (release && release.version) || '0.4.3',
+    version: (release && release.version) || '0.4.4',
     receivedBytes: 1024,
     totalBytes: 1024,
     percent: 100,
-    filePath: `${WORKSPACE_FOLDER}\\updates\\workhome-0.4.3.zip`
+    filePath: `${WORKSPACE_FOLDER}\\updates\\workhome-0.4.4.zip`
   }),
   applyDownloadedUpdate: async () => ({
     ok: true,

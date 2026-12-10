@@ -44,6 +44,7 @@ const edgeTypes: EdgeTypes = {
 
 const GUIDE_ATTACH_PX = 5
 const GUIDE_DETACH_PX = 9
+const FIXED_GRID_SIZE = 20
 
 interface CanvasViewProps {
   onQuickFeed: (scope?: FeedScopeMode) => Promise<void>
@@ -233,7 +234,7 @@ export function CanvasView({
               }
               return {
                 ...c,
-                position: applyDropGridSnap(protectedPos, settings.gridSize, effectiveLock)
+                position: applyDropGridSnap(protectedPos, FIXED_GRID_SIZE, effectiveLock)
               }
             }
 
@@ -256,7 +257,6 @@ export function CanvasView({
       altPressed,
       guides.length,
       onNodesChange,
-      settings.gridSize,
       settings.gridSnapMode,
       settings.smartGuides
     ]
@@ -385,7 +385,7 @@ export function CanvasView({
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
         snapToGrid={settings.gridSnapMode === 'live' && !altPressed}
-        snapGrid={[settings.gridSize, settings.gridSize]}
+        snapGrid={[FIXED_GRID_SIZE, FIXED_GRID_SIZE]}
         onPaneClick={() => {
           setActiveEdgeId(null)
           setCtxMenu(null)
@@ -417,7 +417,7 @@ export function CanvasView({
         {settings.showDotGrid && (
           <Background
             variant={BackgroundVariant.Dots}
-            gap={settings.gridSize}
+            gap={FIXED_GRID_SIZE}
             size={1}
             color="var(--canvas-dot)"
           />

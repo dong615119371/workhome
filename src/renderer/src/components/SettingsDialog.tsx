@@ -5,7 +5,6 @@ import {
   Download,
   ExternalLink,
   FileCode2,
-  FolderOpen,
   Info,
   LayoutGrid,
   RefreshCw,
@@ -15,14 +14,16 @@ import {
 } from 'lucide-react'
 import { formatBytes } from '@shared/updater'
 import {
+  TERMINAL_COLOR_SCHEME_PRESETS,
+  type TerminalColorSchemeId
+} from '@shared/terminalThemes'
+import {
   TERMINAL_FONT_PRESETS,
-  type CompileMode,
-  type CopyPathMode,
-  type EdgePortMode,
   type EdgeStyle,
   type FeedScopeMode,
   type GridSnapMode,
   type TerminalComposerSendKey,
+  type TerminalRightClickMode,
   type ThemeMode,
   type UiLocale
 } from '@shared/types'
@@ -37,6 +38,14 @@ const FONT_PRESET_LABEL_KEYS: Record<string, MessageKey> = {
   maple: 'settings.terminal.fontPreset.maple',
   jetbrains: 'settings.terminal.fontPreset.jetbrains',
   consolas: 'settings.terminal.fontPreset.consolas'
+}
+
+const COLOR_SCHEME_LABEL_KEYS: Record<TerminalColorSchemeId, MessageKey> = {
+  campbell: 'settings.terminal.colorScheme.campbell',
+  'one-dark': 'settings.terminal.colorScheme.oneDark',
+  'tokyo-night': 'settings.terminal.colorScheme.tokyoNight',
+  'solarized-dark': 'settings.terminal.colorScheme.solarizedDark',
+  'paper-light': 'settings.terminal.colorScheme.paperLight'
 }
 
 export function SettingsDialog(): React.JSX.Element {
@@ -60,7 +69,6 @@ export function SettingsDialog(): React.JSX.Element {
 
   const tabs: { id: SettingsTabId; label: string; icon: React.ReactNode }[] = [
     { id: 'canvas', label: t('settings.tab.canvas'), icon: <LayoutGrid className="h-3.5 w-3.5" /> },
-    { id: 'files', label: t('settings.tab.files'), icon: <FolderOpen className="h-3.5 w-3.5" /> },
     { id: 'terminal', label: t('settings.tab.terminal'), icon: <Terminal className="h-3.5 w-3.5" /> },
     { id: 'compile', label: t('settings.tab.compile'), icon: <FileCode2 className="h-3.5 w-3.5" /> },
     { id: 'about', label: t('settings.tab.about'), icon: <Info className="h-3.5 w-3.5" /> }
@@ -238,26 +246,11 @@ export function SettingsDialog(): React.JSX.Element {
                     >
                       <Segmented<GridSnapMode>
                         value={settings.gridSnapMode}
-                        onChange={(v) => updateSettings({ gridSnapMode: v, snapToGrid: v !== 'off' })}
+                        onChange={(v) => updateSettings({ gridSnapMode: v })}
                         options={[
                           { value: 'off', label: t('settings.gridSnap.off') },
                           { value: 'drop', label: t('settings.gridSnap.drop') },
                           { value: 'live', label: t('settings.gridSnap.live') }
-                        ]}
-                      />
-                    </SettingRow>
-
-                    <SettingRow
-                      label={t('settings.gridSize.label')}
-                      desc={t('settings.gridSize.desc')}
-                    >
-                      <Segmented<number>
-                        value={settings.gridSize}
-                        onChange={(v) => updateSettings({ gridSize: v })}
-                        options={[
-                          { value: 16, label: '16px' },
-                          { value: 20, label: '20px' },
-                          { value: 28, label: '28px' }
                         ]}
                       />
                     </SettingRow>
@@ -287,60 +280,8 @@ export function SettingsDialog(): React.JSX.Element {
                         ]}
                       />
                     </SettingRow>
-
-                    <SettingRow
-                      label={t('settings.edgePort.label')}
-                      desc={t('settings.edgePort.desc')}
-                    >
-                      <Segmented<EdgePortMode>
-                        value={settings.edgePortMode}
-                        onChange={(v) => updateSettings({ edgePortMode: v })}
-                        options={[
-                          { value: 'locked', label: t('settings.edgePort.locked') },
-                          { value: 'auto', label: t('settings.edgePort.auto') }
-                        ]}
-                      />
-                    </SettingRow>
                   </SettingGroup>
                 </>
-              )}
-
-              {tab === 'files' && (
-                <SettingGroup title={t('settings.group.files')}>
-                  <SettingRow
-                    label={t('settings.files.openWeb.label')}
-                    desc={t('settings.files.openWeb.desc')}
-                  >
-                    <Toggle
-                      checked={settings.openWebFilesInBrowser}
-                      onChange={(v) => updateSettings({ openWebFilesInBrowser: v })}
-                    />
-                  </SettingRow>
-
-                  <SettingRow
-                    label={t('settings.files.copyPath.label')}
-                    desc={t('settings.files.copyPath.desc')}
-                  >
-                    <Segmented<CopyPathMode>
-                      value={settings.copyPathMode}
-                      onChange={(v) => updateSettings({ copyPathMode: v })}
-                      options={[
-                        { value: 'relative', label: t('settings.files.copyPath.relative') },
-                        { value: 'absolute', label: t('settings.files.copyPath.absolute') }
-                      ]}
-                    />
-                  </SettingRow>
-
-                  <SettingRow
-                    label={t('settings.files.showHidden.label')}
-                    desc={t('settings.files.showHidden.desc')}
-                  >
-                    <Toggle
-                      checked={settings.showHiddenFiles}
-                      onChange={(v) => updateSettings({ showHiddenFiles: v })}
-                    />
-                  </SettingRow>
-                </SettingGroup>
               )}
 
               {tab === 'terminal' && (
@@ -389,7 +330,7 @@ export function SettingsDialog(): React.JSX.Element {
                       <input
                         type="range"
                         min={11}
-                        max={19}
+                        max={20}
                         step={0.5}
                         value={settings.terminalFontSize}
                         onChange={(e) =>
@@ -415,6 +356,69 @@ export function SettingsDialog(): React.JSX.Element {
                           updateSettings({ terminalLineHeight: Number(e.target.value) })
                         }
                         className="w-32 accent-[var(--accent)]"
+                      />
+                    </SettingRow>
+
+                    <SettingBlock
+                      label={t('settings.terminal.colorScheme.label')}
+                      desc={t('settings.terminal.colorScheme.desc')}
+                    >
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {TERMINAL_COLOR_SCHEME_PRESETS.map((preset) => {
+                          const active = settings.terminalColorScheme === preset.id
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => updateSettings({ terminalColorScheme: preset.id })}
+                              className={cn(
+                                'flex cursor-pointer items-center gap-2 rounded border px-2 py-1.5 text-left text-[11px] transition-colors',
+                                active
+                                  ? 'border-[var(--border-focus)] bg-[var(--bg-elevated)] font-medium text-[var(--text-primary)]'
+                                  : 'border-[var(--border-subtle)] bg-[var(--bg-card)]/60 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                              )}
+                            >
+                              <span
+                                className="flex h-4 w-7 shrink-0 items-center justify-center gap-0.5 rounded-[3px] border border-black/15 px-1"
+                                style={{ backgroundColor: preset.palette.background }}
+                              >
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full"
+                                  style={{ backgroundColor: preset.swatches[1] }}
+                                />
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full"
+                                  style={{ backgroundColor: preset.swatches[2] }}
+                                />
+                              </span>
+                              <span className="min-w-0 flex-1 truncate">
+                                {t(COLOR_SCHEME_LABEL_KEYS[preset.id])}
+                              </span>
+                              {active && <Check className="h-3 w-3 shrink-0 opacity-80" />}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </SettingBlock>
+
+                    <SettingRow
+                      label={t('settings.terminal.rightClick.label')}
+                      desc={t('settings.terminal.rightClick.desc')}
+                    >
+                      <Segmented<TerminalRightClickMode>
+                        value={settings.terminalRightClickMode}
+                        onChange={(v) => updateSettings({ terminalRightClickMode: v })}
+                        options={[
+                          { value: 'menu', label: t('settings.terminal.rightClick.menu') },
+                          {
+                            value: 'copy-paste',
+                            label: t('settings.terminal.rightClick.copyPaste')
+                          },
+                          {
+                            value: 'passthrough',
+                            label: t('settings.terminal.rightClick.passthrough')
+                          }
+                        ]}
                       />
                     </SettingRow>
 
@@ -453,32 +457,30 @@ export function SettingsDialog(): React.JSX.Element {
                       />
                     </SettingRow>
 
-                    <SettingRow
-                      label={t('settings.terminal.composerSendKey.label')}
-                      desc={t('settings.terminal.composerSendKey.desc')}
+                    <fieldset
+                      disabled={!settings.terminalComposerEnabled}
+                      className={cn(
+                        'm-0 border-0 p-0 transition-opacity',
+                        !settings.terminalComposerEnabled && 'opacity-45'
+                      )}
                     >
-                      <Segmented<TerminalComposerSendKey>
-                        value={settings.terminalComposerSendKey}
-                        onChange={(v) => updateSettings({ terminalComposerSendKey: v })}
-                        options={[
-                          {
-                            value: 'ctrl-enter',
-                            label: t('settings.terminal.composerSendKey.ctrlEnter')
-                          },
-                          { value: 'enter', label: t('settings.terminal.composerSendKey.enter') }
-                        ]}
-                      />
-                    </SettingRow>
-
-                    <SettingRow
-                      label={t('settings.terminal.composerClear.label')}
-                      desc={t('settings.terminal.composerClear.desc')}
-                    >
-                      <Toggle
-                        checked={settings.terminalComposerClearOnStage}
-                        onChange={(v) => updateSettings({ terminalComposerClearOnStage: v })}
-                      />
-                    </SettingRow>
+                      <SettingRow
+                        label={t('settings.terminal.composerSendKey.label')}
+                        desc={t('settings.terminal.composerSendKey.desc')}
+                      >
+                        <Segmented<TerminalComposerSendKey>
+                          value={settings.terminalComposerSendKey}
+                          onChange={(v) => updateSettings({ terminalComposerSendKey: v })}
+                          options={[
+                            {
+                              value: 'ctrl-enter',
+                              label: t('settings.terminal.composerSendKey.ctrlEnter')
+                            },
+                            { value: 'enter', label: t('settings.terminal.composerSendKey.enter') }
+                          ]}
+                        />
+                      </SettingRow>
+                    </fieldset>
                   </SettingGroup>
                 </>
               )}
@@ -486,20 +488,6 @@ export function SettingsDialog(): React.JSX.Element {
               {tab === 'compile' && (
                 <>
                   <SettingGroup title={t('settings.group.compileFormat')}>
-                    <SettingRow
-                      label={t('settings.compile.mode.label')}
-                      desc={t('settings.compile.mode.desc')}
-                    >
-                      <Segmented<CompileMode>
-                        value={settings.compileMode}
-                        onChange={(v) => updateSettings({ compileMode: v })}
-                        options={[
-                          { value: 'concise', label: t('settings.compile.mode.concise') },
-                          { value: 'verbose', label: t('settings.compile.mode.verbose') }
-                        ]}
-                      />
-                    </SettingRow>
-
                     <SettingRow
                       label={t('settings.compile.maxBody.label', { value: maxBodyValue })}
                       desc={t('settings.compile.maxBody.desc')}
@@ -533,7 +521,7 @@ export function SettingsDialog(): React.JSX.Element {
                     </SettingRow>
 
                     <SettingBlock label={t('settings.compile.templates')}>
-                      <div className="grid grid-cols-2 gap-1.5">
+                      <div className="grid grid-cols-3 gap-1.5">
                         {[
                           ...localizedTemplates,
                           {
@@ -594,7 +582,7 @@ export function SettingsDialog(): React.JSX.Element {
                   <SettingGroup title={t('settings.group.about')}>
                     <SettingRow
                       label={t('settings.about.version', {
-                        version: appMeta?.version ?? '0.4.3'
+                        version: appMeta?.version ?? '0.4.4'
                       })}
                       desc={t('settings.about.source', {
                         repo: appMeta?.repoSlug ?? 'dong615119371/workhome',

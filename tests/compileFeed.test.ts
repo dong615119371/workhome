@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest'
+import { translate, type MessageKey } from '@shared/i18n'
 import {
+  formatDiffSummary,
   formatPathForPrompt,
+  formatSubCanvasDelta,
   makeFedBaselineKey,
-  resolveEffectiveFeedTerminalId
+  resolveEffectiveFeedTerminalId,
+  type TranslateFn
 } from '@/lib/compileFeed'
+
+const tZh: TranslateFn = (key: MessageKey, params?: Record<string, string | number>) =>
+  translate('zh-CN', key, params)
+const tEn: TranslateFn = (key: MessageKey, params?: Record<string, string | number>) =>
+  translate('en', key, params)
 
 describe('compileFeed multi-agent helpers', () => {
   it('scopes diff baseline keys per (canvasPath, terminalTabId)', () => {
@@ -70,5 +79,38 @@ describe('compileFeed multi-agent helpers', () => {
         feedTargetTerminalTabId: 't1'
       })
     ).toBeNull()
+  })
+})
+
+describe('formatDiffSummary sub-canvas changes', () => {
+  const base = { addedCount: 0, updatedCount: 1, removedCount: 0, edgeDeltaCount: 0 }
+
+  it('keeps the legacy summary when sub-canvas count is absent or zero', () => {
+    expect(formatDiffSummary(tZh, base)).toBe('新增 0 · 更新 1 · 移除 0')
+    expect(formatDiffSummary(tZh, { ...base, subCanvasChangedCount: 0 })).toBe(
+      '新增 0 · 更新 1 · 移除 0'
+    )
+    expect(formatDiffSummary(tEn, base)).toBe('added 0 · updated 1 · removed 0')
+  })
+
+  it('appends the sub-canvas change count after edge changes', () => {
+    expect(formatDiffSummary(tZh, { ...base, subCanvasChangedCount: 2 })).toBe(
+      '新增 0 · 更新 1 · 移除 0 · 子图 2'
+    )
+    expect(formatDiffSummary(tEn, { ...base, subCanvasChangedCount: 1 })).toBe(
+      'added 0 · updated 1 · removed 0 · subs 1'
+    )
+    expect(
+      formatDiffSummary(tZh, { ...base, edgeDeltaCount: 3, subCanvasChangedCount: 1 })
+    ).toBe('新增 0 · 更新 1 · 移除 0 · 关系 3 · 子图 1')
+  })
+
+  it('prefers an i18n dictionary entry when one exists', () => {
+    const withKey: TranslateFn = (key, params) =>
+      key === ('app.diff.subs' as MessageKey)
+        ? `subs:${params?.count}`
+        : translate('en', key, params)
+    expect(formatSubCanvasDelta(withKey, 4)).toBe('subs:4')
+    expect(formatSubCanvasDelta(tZh, 4)).toBe('子图 4')
   })
 })

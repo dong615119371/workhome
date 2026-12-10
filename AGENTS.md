@@ -21,6 +21,7 @@
   - `canvasLayout.ts` — pure layered DAG/grid auto-layout, card size estimation, bounds, port inference, and visible-strip FitView math
   - `canvasMutation.ts` — strict non-destructive append-only canvas mutation engine & visual preset validators
   - `updater.ts` — pure semver comparison, GitHub repo slug parsing, GitHub web release JSON / `expanded_assets` HTML parsers, and release asset selection
+  - `terminalThemes.ts` — pure xterm terminal color scheme presets (`campbell`, `one-dark`, `tokyo-night`, `solarized-dark`, `paper-light`) with swatch metadata and safe fallback
   - `i18n/` — pure zero-dependency UI localization core:
     - `zh-CN.ts` — authoritative flat Simplified Chinese dictionary (`MessageKey` source of truth)
     - `en.ts` — English dictionary typed `Record<MessageKey, string>` so TS enforces 100% key parity
@@ -36,7 +37,7 @@
   - `fs/` — workspace filesystem services:
     - `pathGuard.ts` — `assertInsideWorkspace` (lexical + realpath/symlink/junction escape guard), `atomicWriteFileSync` (with `.tmp` cleanup), `withFileLockSync` (atomic lockfile with ownership token & stale reclaim), filename sanitizers
     - `starterCanvas.ts` — starter & empty `CanvasDoc` builders
-    - `canvasFiles.ts` — `.canvas` CRUD, duplicate/rename, per-canvas compiled Markdown (`.workbench/out/<canvas>.md` + `latest.md` mirror) & snapshot rotation
+    - `canvasFiles.ts` — `.canvas` CRUD, duplicate/rename, live continuous `.workbench/out/<canvas>.md` compilation with parent-canvas cascade & delete/rename cleanup, variant-split diff/selected outputs (`.diff.md` / `.selected.md`), `latest.md` mirror & snapshot rotation
     - `workspaceFiles.ts` — workspace directory listing, bounded BFS search, text/image/binary read & file CRUD
     - `gitService.ts` — `git status` summary & per-file/untracked diff
     - `sessionState.ts` — `.workbench/state.json` live active-canvas state for CLI discovery
@@ -71,7 +72,7 @@
   - `lib/compileFeed.ts` — shared `normalizePathKey`, `makeFedBaselineKey`, `formatPathForPrompt`, `resolveEffectiveFeedTerminalId`, `toCompileOptions`, and `formatDiffSummary` helpers used by quick-feed and the compile preview
   - `lib/i18n.ts` — renderer i18n helper: `getActiveLocale()`, imperative `t()`, and the `useT()` hook that subscribes to `settings.locale` so switching language re-renders the whole UI instantly
 - `scripts/visual-audit*.{mjs,cjs}` — zero-dependency headless Electron (`show: false`) visual QA screenshot runner outputting PNGs into `misc/visual-audit/`
-- `tests/` — Vitest suites: `alignmentGuides`, `canvasCodec`, `canvasMutation`, `cli`, `compileFeed`, `compiler`, `edgeRouter`, `i18n`, `storage`, `updater`, `workspaceFs`
+- `tests/` — Vitest suites: `alignmentGuides`, `canvasCodec`, `canvasMutation`, `cli`, `compileFeed`, `compiler`, `edgeRouter`, `i18n`, `storage`, `terminalThemes`, `updater`, `workspaceFs`
 - `build/portable/` & `electron-builder.yml` — Windows x64 portable `.zip` packaging config, root `workhome.cmd` / `WorkHomeHelper.cmd` wrappers, and portable quickstart (`使用说明.txt`)
 - `README.md`, `README.en.md`, `docs/assets/`, `LICENSE`, `NOTICE`, `CHANGELOG.md` — bilingual project documentation, adaptive dark/light README screenshots & demo GIF, Apache-2.0 license & attribution notice, and release changelog
 
@@ -92,7 +93,7 @@
 | Persistence keys & 3-tier storage helpers | `src/renderer/src/lib/storage.ts`, `src/renderer/src/store/slices/uiSettingsSlice.ts`, `src/renderer/src/store/terminalDraftStore.ts`, `src/renderer/src/App.tsx` |
 | Headless visual regression screenshot audit | `scripts/visual-audit.mjs`, `scripts/visual-audit-main.cjs`, `scripts/visual-audit-preload.cjs` |
 | Workspace files, search, Git diff, IPC channels | `src/main/fs/*`, `src/main/index.ts`, `src/preload/index.ts` |
-| Right dock tabs, built-in browser, file viewer, terminal | `src/renderer/src/store/slices/dockSlice.ts`, `src/renderer/src/components/right-dock/*`, `TerminalPane.tsx`, `src/main/ptyManager.ts` |
+| Right dock tabs, built-in browser, file viewer, terminal (palettes & right-click modes) | `src/shared/terminalThemes.ts`, `src/renderer/src/store/slices/dockSlice.ts`, `src/renderer/src/components/right-dock/*`, `TerminalPane.tsx`, `src/main/ptyManager.ts` |
 | Layout, CSS tokens, themes, persisted settings | `src/renderer/src/App.tsx`, `src/renderer/src/index.css`, `src/renderer/src/store/slices/uiSettingsSlice.ts`, `SettingsDialog.tsx` |
 | App version display & GitHub Releases in-app updater | `package.json`, `src/shared/updater.ts`, `src/main/updaterService.ts`, `src/main/index.ts`, `src/preload/index.ts`, `SettingsDialog.tsx`, `WorkspaceSidebar.tsx` |
 | Windows portable `.zip` packaging & bundled CLI shims | `electron-builder.yml`, `build/portable/*`, `src/main/cliShim.ts`, `package.json` |

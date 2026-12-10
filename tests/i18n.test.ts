@@ -60,22 +60,19 @@ describe('translate', () => {
 })
 
 describe('getLocalizedInjectionTemplates', () => {
-  it('returns the 3 built-in templates for zh-CN', () => {
+  it('returns the 2 built-in templates for zh-CN', () => {
     const templates = getLocalizedInjectionTemplates('zh-CN')
-    expect(templates.map((tpl) => tpl.id)).toEqual(['generic', 'at-ref', 'path-only'])
+    expect(templates.map((tpl) => tpl.id)).toEqual(['generic', 'path-only'])
     expect(templates.every((tpl) => tpl.name.length > 0 && tpl.template.length > 0)).toBe(true)
     expect(templates[0].template).toContain('workhome guide')
   })
 
   it('returns natural English templates', () => {
     const templates = getLocalizedInjectionTemplates('en')
-    expect(templates.map((tpl) => tpl.id)).toEqual(['generic', 'at-ref', 'path-only'])
+    expect(templates.map((tpl) => tpl.id)).toEqual(['generic', 'path-only'])
     expect(templates[0].template).toBe(
       'Please read {abs} first and proceed using its structure and relations. To create a new canvas, propose side-by-side cards, or annotate on the board, run workhome guide first.'
     )
-    expect(templates[1].template).toBe(
-      '@{rel} Please continue based on this canvas structure and constraints.'
-    )
-    expect(templates[2].template).toBe('{abs}')
+    expect(templates[1].template).toBe('{abs}')
   })
 })

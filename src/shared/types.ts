@@ -237,11 +237,13 @@ export interface UpdateApplyResult {
   message: string
 }
 
+import type { TerminalColorSchemeId } from './terminalThemes'
+
+export type { TerminalColorSchemeId }
+
 export type ThemeMode = 'paper' | 'graphite'
 
 export type CompileMode = 'concise' | 'verbose'
-
-export type CopyPathMode = 'relative' | 'absolute'
 
 export type EdgeStyle = 'bezier' | 'smoothstep'
 
@@ -253,6 +255,8 @@ export type UiLocale = 'auto' | 'zh-CN' | 'en'
 
 export type TerminalComposerSendKey = 'ctrl-enter' | 'enter'
 
+export type TerminalRightClickMode = 'menu' | 'copy-paste' | 'passthrough'
+
 export type FeedScopeMode = 'full' | 'diff' | 'selected'
 
 export interface WorkbenchSettings {
@@ -263,28 +267,23 @@ export interface WorkbenchSettings {
   scrollMode: 'zoom' | 'pan'
   canvasDragMode: 'pan' | 'select'
   autoCollapseOnZoom: boolean
-  snapToGrid: boolean
   gridSnapMode: GridSnapMode
-  gridSize: number
   smartGuides: boolean
   edgeStyle: EdgeStyle
-  edgePortMode: EdgePortMode
   dockSide: 'right' | 'left'
-  // 文件与预览
-  openWebFilesInBrowser: boolean
-  copyPathMode: CopyPathMode
+  // 文件树快捷开关（图标按钮持久化）
   showHiddenFiles: boolean
   // 终端
   terminalFontFamily: string
   terminalFontSize: number
   terminalLineHeight: number
   terminalUseWebgl: boolean
+  terminalColorScheme: TerminalColorSchemeId
+  terminalRightClickMode: TerminalRightClickMode
   terminalShell: string
   terminalComposerEnabled: boolean
   terminalComposerSendKey: TerminalComposerSendKey
-  terminalComposerClearOnStage: boolean
   // 编译与投喂
-  compileMode: CompileMode
   feedScopeMode: FeedScopeMode
   maxBodyChars: number
   injectionTemplateId: string
@@ -319,25 +318,20 @@ export const DEFAULT_WORKBENCH_SETTINGS: WorkbenchSettings = {
   scrollMode: 'zoom',
   canvasDragMode: 'pan',
   autoCollapseOnZoom: true,
-  snapToGrid: false,
   gridSnapMode: 'drop',
-  gridSize: 20,
   smartGuides: true,
   edgeStyle: 'bezier',
-  edgePortMode: 'locked',
   dockSide: 'right',
-  openWebFilesInBrowser: true,
-  copyPathMode: 'absolute',
   showHiddenFiles: true,
   terminalFontFamily: TERMINAL_FONT_PRESETS[0].value,
   terminalFontSize: 13.5,
   terminalLineHeight: 1.18,
   terminalUseWebgl: true,
+  terminalColorScheme: 'campbell',
+  terminalRightClickMode: 'menu',
   terminalShell: '',
   terminalComposerEnabled: false,
   terminalComposerSendKey: 'ctrl-enter',
-  terminalComposerClearOnStage: true,
-  compileMode: 'concise',
   feedScopeMode: 'full',
   maxBodyChars: 1200,
   injectionTemplateId: 'generic',

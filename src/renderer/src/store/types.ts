@@ -220,7 +220,7 @@ export interface DockSlice {
   closeFileTabsUnderPath: (targetPath: string) => void
 }
 
-export type SettingsTabId = 'canvas' | 'files' | 'terminal' | 'compile' | 'about'
+export type SettingsTabId = 'canvas' | 'terminal' | 'compile' | 'about'
 
 export type SubCanvasDialogTarget =
   | { mode: 'create-at'; x: number; y: number }
@@ -232,7 +232,6 @@ export interface UiSettingsSlice {
   sidebarOpen: boolean
   rightDockOpen: boolean
   rightDockMaximized: boolean
-  compileSheetOpen: boolean
   commandPaletteOpen: boolean
   settingsOpen: boolean
   settingsTab: SettingsTabId

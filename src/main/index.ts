@@ -9,6 +9,7 @@ import { UpdaterService } from './updaterService'
 import {
   WorkspaceWatcher,
   assertInsideWorkspace,
+  cleanupCompiledMarkdownForCanvas,
   createCanvasInWorkspace,
   createWorkspaceFile,
   createWorkspaceFolder,
@@ -27,8 +28,10 @@ import {
   saveCanvasFile,
   saveWorkspaceTextFile,
   searchWorkspaceFiles,
+  syncLiveCompiledMarkdown,
   writeCompiledMarkdown,
-  writeWorkspaceSessionState
+  writeWorkspaceSessionState,
+  type CompiledMarkdownVariant
 } from './fs'
 
 interface AppPrefs {
@@ -160,6 +163,26 @@ function registerIpc(): void {
   cliBinDir = ensureCliBinDir(app.getPath('userData'), app.getAppPath())
 
   workspaceWatcher = new WorkspaceWatcher((event) => {
+    // Keep live `.md` in sync for externally changed/deleted canvases first.
+    // Event shape: { folderPath, changedFiles: string[], canvases }.
+    const folder = activeWorkspaceFolder || event.folderPath
+    for (const changedPath of event.changedFiles ?? []) {
+      if (!changedPath.toLowerCase().endsWith('.canvas')) continue
+      try {
+        assertInsideWorkspace(folder, changedPath)
+      } catch {
+        continue
+      }
+      try {
+        if (fs.existsSync(changedPath)) {
+          syncLiveCompiledMarkdown(folder, changedPath)
+        } else {
+          cleanupCompiledMarkdownForCanvas(folder, changedPath)
+        }
+      } catch {
+        // Non-fatal: renderer external-change notification still proceeds.
+      }
+    }
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('workspace:externalChange', event)
     }
@@ -262,12 +285,21 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('fs:trashPath', async (_e, targetPath: string) => {
-    const safe = assertInsideWorkspace(requireActiveWorkspace(), targetPath)
-    if (path.resolve(safe).toLowerCase() === path.resolve(requireActiveWorkspace()).toLowerCase()) {
+    const folder = requireActiveWorkspace()
+    const safe = assertInsideWorkspace(folder, targetPath)
+    if (path.resolve(safe).toLowerCase() === path.resolve(folder).toLowerCase()) {
       throw new Error('不能删除当前工作区根目录')
     }
     workspaceWatcher?.markInternalWrite(safe)
     await shell.trashItem(safe)
+    if (safe.toLowerCase().endsWith('.canvas')) {
+      // Drop the derived compiled markdown outputs and refresh parent canvases.
+      try {
+        cleanupCompiledMarkdownForCanvas(folder, safe)
+      } catch {
+        // Non-fatal cleanup error
+      }
+    }
     return { ok: true }
   })
 
@@ -280,7 +312,29 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('fs:renameEntry', (_e, oldPath: string, newName: string) => {
-    return renameWorkspaceEntry(requireActiveWorkspace(), oldPath, newName)
+    const folder = requireActiveWorkspace()
+    if (
+      oldPath.toLowerCase().endsWith('.canvas') &&
+      newName.trim().toLowerCase().endsWith('.canvas')
+    ) {
+      workspaceWatcher?.markInternalWrite(oldPath)
+      const updated = renameCanvasFile(oldPath, newName.replace(/\.canvas$/i, ''), folder, (mod) =>
+        workspaceWatcher?.markInternalWrite(mod)
+      )
+      workspaceWatcher?.markInternalWrite(updated.fullPath)
+      const stat = fs.statSync(updated.fullPath)
+      // Match renameWorkspaceEntry's WorkspaceFileEntry shape exactly.
+      return {
+        name: updated.fileName,
+        relPath: path.relative(folder, updated.fullPath).replace(/\\/g, '/'),
+        fullPath: updated.fullPath,
+        isDir: false,
+        size: stat.size,
+        ext: path.extname(updated.fileName).toLowerCase(),
+        hasIndexHtml: undefined
+      }
+    }
+    return renameWorkspaceEntry(folder, oldPath, newName)
   })
 
   ipcMain.handle('fs:saveFile', (_e, targetPath: string, content: string) => {
@@ -290,8 +344,14 @@ function registerIpc(): void {
 
   ipcMain.handle(
     'workspace:writeCompiledMarkdown',
-    (_e, _workspaceFolder: string, canvasName: string, markdown: string) => {
-      return writeCompiledMarkdown(requireActiveWorkspace(), canvasName, markdown)
+    (
+      _e,
+      _workspaceFolder: string,
+      canvasName: string,
+      markdown: string,
+      variant?: CompiledMarkdownVariant
+    ) => {
+      return writeCompiledMarkdown(requireActiveWorkspace(), canvasName, markdown, variant ?? 'full')
     }
   )
 

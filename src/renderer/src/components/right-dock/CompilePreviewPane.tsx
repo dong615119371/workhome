@@ -125,22 +125,11 @@ export function CompilePreviewPane({
   const fullCompiled = React.useMemo(
     () =>
       compileCanvasToMarkdown(getCurrentRawDoc(), {
-        ...toCompileOptions(
-          { compileMode: settings.compileMode, maxBodyChars: settings.maxBodyChars },
-          activeCanvasName
-        ),
+        ...toCompileOptions({ maxBodyChars: settings.maxBodyChars }, activeCanvasName),
         ...(subCanvases ? { subCanvases } : {})
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      nodes,
-      edges,
-      nextCid,
-      activeCanvasName,
-      settings.compileMode,
-      settings.maxBodyChars,
-      subCanvases
-    ]
+    [nodes, edges, nextCid, activeCanvasName, settings.maxBodyChars, subCanvases]
   )
 
   const preview = React.useMemo((): {
@@ -150,10 +139,7 @@ export function CompilePreviewPane({
   } => {
     const rawDoc = getCurrentRawDoc()
     const options = {
-      ...toCompileOptions(
-        { compileMode: settings.compileMode, maxBodyChars: settings.maxBodyChars },
-        activeCanvasName
-      ),
+      ...toCompileOptions({ maxBodyChars: settings.maxBodyChars }, activeCanvasName),
       ...(subCanvases ? { subCanvases } : {})
     }
     if (scope === 'selected') {
@@ -204,7 +190,6 @@ export function CompilePreviewPane({
     prevDoc,
     prevSubCanvases,
     scope,
-    settings.compileMode,
     settings.maxBodyChars,
     subCanvases,
     t
@@ -329,7 +314,15 @@ export function CompilePreviewPane({
       <div className="shrink-0 space-y-2.5 border-t border-[var(--border-subtle)] px-3.5 py-2.5">
         <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
           <div className="flex items-center gap-1 overflow-x-auto">
-            {localizedTemplates.map((tpl) => {
+            {[
+              ...localizedTemplates,
+              {
+                id: 'custom',
+                name: t('settings.compile.template.custom'),
+                template: '',
+                description: t('settings.compile.template.customDesc')
+              }
+            ].map((tpl) => {
               const active = tpl.id === settings.injectionTemplateId
               return (
                 <button

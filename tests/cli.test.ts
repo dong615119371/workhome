@@ -5,6 +5,74 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { runCli } from '../src/cli/commands'
 import { readCanvasFile, writeWorkspaceSessionState } from '../src/main/fs'
 
+function writeCanvasDoc(
+  filePath: string,
+  doc: { nodes: Record<string, unknown>[]; edges?: Record<string, unknown>[]; 'x-wb'?: unknown }
+): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true })
+  fs.writeFileSync(filePath, JSON.stringify({ edges: [], ...doc }, null, 2))
+}
+
+function seedLinkedWorkspace(workspaceFolder: string) {
+  const mainPath = path.join(workspaceFolder, '主画布.canvas')
+  const childPath = path.join(workspaceFolder, 'child.canvas')
+  const notesPath = path.join(workspaceFolder, 'notes.md')
+  const compiledPath = path.join(workspaceFolder, '.workbench', 'out', '主画布.md')
+
+  writeCanvasDoc(childPath, { nodes: [], edges: [] })
+  fs.writeFileSync(notesPath, '# Notes\n')
+  fs.mkdirSync(path.dirname(compiledPath), { recursive: true })
+  fs.writeFileSync(compiledPath, '# compiled\n')
+  writeCanvasDoc(mainPath, {
+    nodes: [
+      {
+        id: 'n-sub',
+        type: 'file',
+        file: 'child.canvas',
+        label: 'Child board',
+        x: 0,
+        y: 0,
+        width: 240,
+        height: 120,
+        'x-wb': { cid: 'C1', title: 'Child board' }
+      },
+      {
+        id: 'n-notes',
+        type: 'file',
+        file: 'notes.md',
+        x: 300,
+        y: 0,
+        width: 240,
+        height: 120,
+        'x-wb': { cid: 'C2', title: 'Notes' }
+      },
+      {
+        id: 'n-missing',
+        type: 'file',
+        file: 'missing.md',
+        x: 600,
+        y: 0,
+        width: 240,
+        height: 120,
+        'x-wb': { cid: 'C3', title: 'Missing note' }
+      },
+      {
+        id: 'n-outside',
+        type: 'file',
+        file: '../../secret.txt',
+        x: 900,
+        y: 0,
+        width: 240,
+        height: 120,
+        'x-wb': { cid: 'C4', title: 'Outside ref' }
+      }
+    ],
+    edges: []
+  })
+  writeWorkspaceSessionState(workspaceFolder, mainPath, '主画布')
+  return { mainPath, childPath, notesPath, compiledPath }
+}
+
 describe('workhome CLI API', () => {
   let tmpDir = ''
 
@@ -24,6 +92,9 @@ describe('workhome CLI API', () => {
     expect(helpRes.stdout).toContain('non-destructive')
     expect(helpRes.stdout).toContain('canvas propose')
     expect(helpRes.stdout).toContain('workhome guide')
+    expect(helpRes.stdout).toContain('workhome files [subpath]')
+    expect(helpRes.stdout).toContain('workhome canvas links')
+    expect(helpRes.stdout).toContain('compiledMarkdownPath')
     expect(helpRes.stdout).not.toContain('非破坏性')
 
     const guideRes = runCli(['guide'], { cwd: tmpDir, env: { WORKHOME_WORKSPACE: tmpDir } })
@@ -31,6 +102,8 @@ describe('workhome CLI API', () => {
     expect(guideRes.stdout).toContain('# Workhome Agent Guide')
     expect(guideRes.stdout).toContain('workhome canvas propose --stdin --json')
     expect(guideRes.stdout).toContain(tmpDir)
+    expect(guideRes.stdout).toContain('workhome files --search spec --max 20 --json')
+    expect(guideRes.stdout).toContain('workhome canvas links --json')
 
     const guideJsonRes = runCli(['guide', '--json'], {
       cwd: tmpDir,
@@ -47,6 +120,9 @@ describe('workhome CLI API', () => {
     expect(schema.enums.cardColor).toContain('glow')
     expect(schema.enums.edgePattern).toEqual(['solid', 'dashed', 'dotted'])
     expect(schema.examples.proposeSideBySide.stdin.cards.length).toBeGreaterThan(0)
+    expect(schema.readOnlyCommands.files.syntax).toContain('--hidden')
+    expect(schema.readOnlyCommands.canvasLinks.linkFields).toContain('outsideWorkspace')
+    expect(schema.readOnlyCommands.canvasList.itemFields).toContain('compiledMarkdownPath')
   })
 
   it('creates a new canvas from batch JSON, refuses overwrite without --allow-suffix, and supports duplicate', () => {
@@ -220,6 +296,157 @@ describe('workhome CLI API', () => {
     expect(JSON.parse(verboseRes.stdout).markdown).toContain(
       '> 4 cards · 3 edges · 1 flows · Tree outline'
     )
+  })
+
+  it('status --json and canvas list --json expose absolute compiled paths and linked sub-canvases', () => {
+    const { mainPath, childPath, compiledPath } = seedLinkedWorkspace(tmpDir)
+    const env = { WORKHOME_WORKSPACE: tmpDir }
+
+    const statusRes = runCli(['status', '--json'], { cwd: tmpDir, env })
+    expect(statusRes.exitCode).toBe(0)
+    const status = JSON.parse(statusRes.stdout)
+    expect(status.workspaceFolder).toBe(path.resolve(tmpDir))
+    expect(status.activeCanvas.fullPath).toBe(mainPath)
+    expect(status.activeCanvas.compiledMarkdownPath).toBe(compiledPath)
+    expect(status.activeCanvas.compiledMarkdownExists).toBe(true)
+    expect(status.activeCanvas.linkedSubCanvases).toEqual([
+      {
+        cid: 'C1',
+        file: 'child.canvas',
+        resolvedPath: childPath,
+        exists: true,
+        outsideWorkspace: false
+      }
+    ])
+    const statusMain = status.canvases.find((c: { name: string }) => c.name === '主画布')
+    expect(statusMain.fullPath).toBe(mainPath)
+    expect(statusMain.compiledMarkdownPath).toBe(compiledPath)
+    expect(statusMain.compiledMarkdownExists).toBe(true)
+    expect(statusMain.nodeCount).toBe(4)
+    expect(typeof statusMain.updatedAt).toBe('number')
+    expect(statusMain.isActive).toBe(true)
+    expect(statusMain.linkedSubCanvases).toHaveLength(1)
+
+    const listRes = runCli(['canvas', 'list', '--json'], { cwd: tmpDir, env })
+    expect(listRes.exitCode).toBe(0)
+    const list = JSON.parse(listRes.stdout)
+    const item = list.canvases.find((c: { name: string }) => c.name === '主画布')
+    expect(item.fullPath).toBe(mainPath)
+    expect(path.isAbsolute(item.fullPath)).toBe(true)
+    expect(item.compiledMarkdownPath).toBe(compiledPath)
+    expect(path.isAbsolute(item.compiledMarkdownPath)).toBe(true)
+    expect(item.compiledMarkdownExists).toBe(true)
+    expect(item.linkedSubCanvases[0].resolvedPath).toBe(childPath)
+    expect(item.isActive).toBe(true)
+
+    const plainRes = runCli(['canvas', 'list'], { cwd: tmpDir, env })
+    expect(plainRes.exitCode).toBe(0)
+    expect(plainRes.stdout).toContain(mainPath)
+    expect(plainRes.stdout).toContain(compiledPath)
+    expect(plainRes.stdout).toContain('child.canvas')
+    const statusText = runCli(['status'], { cwd: tmpDir, env })
+    expect(statusText.stdout).toContain(compiledPath)
+  })
+
+  it('files --json lists directories, searches the workspace, and rejects escaping subpaths', () => {
+    const subDir = path.join(tmpDir, 'subdir')
+    const subFile = path.join(subDir, 'a.md')
+    const rootFile = path.join(tmpDir, 'root.txt')
+    const hiddenFile = path.join(tmpDir, '.hidden.md')
+    fs.mkdirSync(subDir, { recursive: true })
+    fs.writeFileSync(subFile, '# A\n')
+    fs.writeFileSync(rootFile, 'root\n')
+    fs.writeFileSync(hiddenFile, 'hidden\n')
+    const env = { WORKHOME_WORKSPACE: tmpDir }
+
+    const rootRes = runCli(['files', '--json'], { cwd: tmpDir, env })
+    expect(rootRes.exitCode).toBe(0)
+    const root = JSON.parse(rootRes.stdout)
+    expect(root.subpath).toBe(path.resolve(tmpDir))
+    expect(root.entries.some((e: { relPath: string }) => e.relPath === 'root.txt')).toBe(true)
+    expect(root.entries.some((e: { relPath: string }) => e.relPath === '.hidden.md')).toBe(false)
+    const rootEntry = root.entries.find((e: { relPath: string }) => e.relPath === 'root.txt')
+    expect(rootEntry.fullPath).toBe(rootFile)
+    expect(rootEntry.isDir).toBe(false)
+
+    const hiddenRes = runCli(['files', '--hidden', '--json'], { cwd: tmpDir, env })
+    expect(hiddenRes.exitCode).toBe(0)
+    expect(
+      JSON.parse(hiddenRes.stdout).entries.some(
+        (e: { relPath: string }) => e.relPath === '.hidden.md'
+      )
+    ).toBe(true)
+
+    const subRes = runCli(['files', 'subdir', '--json'], { cwd: tmpDir, env })
+    expect(subRes.exitCode).toBe(0)
+    const sub = JSON.parse(subRes.stdout)
+    expect(sub.subpath).toBe(subDir)
+    expect(sub.entries[0].relPath).toBe('subdir/a.md')
+    expect(sub.entries[0].fullPath).toBe(subFile)
+
+    const searchRes = runCli(['files', '--search', 'a.md', '--json'], { cwd: tmpDir, env })
+    expect(searchRes.exitCode).toBe(0)
+    const search = JSON.parse(searchRes.stdout)
+    const match = search.entries.find((e: { relPath: string }) => e.relPath === 'subdir/a.md')
+    expect(match.fullPath).toBe(subFile)
+    expect(match.isDir).toBe(false)
+
+    const cappedRes = runCli(['files', '--max', '1', '--json'], { cwd: tmpDir, env })
+    expect(cappedRes.exitCode).toBe(0)
+    const capped = JSON.parse(cappedRes.stdout)
+    expect(capped.count).toBe(1)
+    expect(capped.truncated).toBe(true)
+
+    const escapeRes = runCli(['files', '../..', '--json'], { cwd: tmpDir, env })
+    expect(escapeRes.exitCode).toBe(1)
+    expect(escapeRes.stdout).toBe('')
+    expect(escapeRes.stderr).toContain('Path escapes the current workspace')
+    expect(JSON.parse(escapeRes.stderr).ok).toBe(false)
+  })
+
+  it('canvas links --json audits sub-canvas, file, missing and outside-workspace references', () => {
+    const { mainPath, childPath, notesPath } = seedLinkedWorkspace(tmpDir)
+    const env = { WORKHOME_WORKSPACE: tmpDir }
+
+    const res = runCli(['canvas', 'links', '--json'], { cwd: tmpDir, env })
+    expect(res.exitCode).toBe(0)
+    const parsed = JSON.parse(res.stdout)
+    expect(parsed.canvasPath).toBe(mainPath)
+    expect(parsed.linkCount).toBe(4)
+    const byCid = (cid: string) =>
+      parsed.links.find((link: { cid: string }) => link.cid === cid)
+
+    const sub = byCid('C1')
+    expect(sub.title).toBe('Child board')
+    expect(sub.rawRef).toBe('child.canvas')
+    expect(sub.kind).toBe('sub-canvas')
+    expect(sub.resolvedPath).toBe(childPath)
+    expect(sub.exists).toBe(true)
+    expect(sub.outsideWorkspace).toBe(false)
+
+    const existingFile = byCid('C2')
+    expect(existingFile.kind).toBe('file')
+    expect(existingFile.resolvedPath).toBe(notesPath)
+    expect(existingFile.exists).toBe(true)
+
+    const missingFile = byCid('C3')
+    expect(missingFile.kind).toBe('file')
+    expect(missingFile.resolvedPath).toBe(path.join(tmpDir, 'missing.md'))
+    expect(missingFile.exists).toBe(false)
+    expect(missingFile.outsideWorkspace).toBe(false)
+
+    const outside = byCid('C4')
+    expect(outside.rawRef).toBe('../../secret.txt')
+    expect(outside.kind).toBe('file')
+    expect(outside.resolvedPath).toBeNull()
+    expect(outside.exists).toBe(false)
+    expect(outside.outsideWorkspace).toBe(true)
+
+    const textRes = runCli(['canvas', 'links'], { cwd: tmpDir, env })
+    expect(textRes.exitCode).toBe(0)
+    expect(textRes.stdout).toContain('[C1]')
+    expect(textRes.stdout).toContain('kind=sub-canvas')
+    expect(textRes.stdout).toContain('outsideWorkspace=true')
   })
 
   it('hard-blocks all destructive verbs (delete/update/rename/remove) without touching disk', () => {

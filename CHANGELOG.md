@@ -2,6 +2,27 @@
 
 All notable changes to **Workhome（工作屋）** are documented in this file.
 
+## [0.4.4] - 2026-12-10
+
+### Highlights
+- **Live Continuous Markdown Compilation & Variant-Split Outputs**:
+  - Saving, creating, duplicating, or externally editing a `.canvas` silently keeps `.workbench/out/<name>.md` up to date without generating `history/` snapshot noise, and single-pass BFS cascades updates to all parent canvases linking it (cycle-safe).
+  - Renaming (from sidebar or file explorer) and trashing `.canvas` files automatically sync/clean derived `.md` outputs while preserving colliding sibling mirrors.
+  - Separated incremental and selection feed outputs into `.workbench/out/<name>.diff.md` and `.workbench/out/<name>.selected.md` so background autosave never overwrites a just-fed diff before an Agent reads it.
+- **Incremental Diff Semantic Clarity**:
+  - Card CID renames (`C2 -> A1`) are explicitly annotated as `### [A1] (renamed from [C2]) ...` in `## Updated Cards`.
+  - Sub-canvas diff sections annotate their linking root card(s) (`### Sub1: name (diff) (linked from [C1])`), and diff summary toasts include sub-canvas change counts.
+- **Terminal Color Schemes, Right-Click Modes & Smart Auto-Focus**:
+  - Added 5 live-switching terminal color schemes (`Campbell` deep black default, `One Dark`, `Tokyo Night`, `Solarized Dark`, and `Paper Light` with automatic xterm `minimumContrastRatio: 4.5` contrast guard).
+  - Added 3 terminal right-click modes (`Context menu`, `Copy / Paste`, `Pass through (TUI)`), with `Shift + Right-click` always opening the menu and capture-phase `mousedown(2)` guarding against double delivery or selection clearing.
+  - Opening the right dock or switching to a terminal tab now automatically focuses the terminal (or its expanded floating composer) whenever no modal or canvas/UI text input is active.
+- **Streamlined Settings & Unified Absolute-Path Feed Templates**:
+  - Consolidated Settings from 5 tabs to 4 (`Appearance & Canvas`, `Terminal`, `Compile & Feed`, `About`), removed 7 dead/low-value toggles and zombie state with safe legacy migration/validation in `loadSettings()`, and moved **Show hidden files** into a compact file-explorer header toggle.
+  - Unified built-in feed templates on `{abs}` absolute paths (`Standard guide` / `Path only`), removed the legacy `@{rel}` preset, and added `Custom` quick-switching to the Compile Preview footer.
+- **Enhanced `workhome` CLI Workspace Inspection**:
+  - Enriched `workhome status` and `workhome canvas list` with absolute `.canvas` paths, live compiled `.md` paths, and `linkedSubCanvases`.
+  - Added workspace-bounded read-only `workhome files [subpath] [--search] [--hidden] [--max]` and `workhome canvas links [canvas]` inspection commands.
+
 ## [0.4.3] - 2026-12-10
 
 ### Fixes

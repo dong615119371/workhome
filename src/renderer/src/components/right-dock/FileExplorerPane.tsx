@@ -4,6 +4,8 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Eye,
+  EyeOff,
   FileCode2,
   FilePlus,
   FileText,
@@ -57,6 +59,7 @@ export function FileExplorerPane({
   const { t } = useT()
   const workspaceFolder = useWorkbenchStore((s) => s.workspaceFolder)
   const settings = useWorkbenchStore((s) => s.settings)
+  const updateSettings = useWorkbenchStore((s) => s.updateSettings)
   const openCanvas = useWorkbenchStore((s) => s.openCanvas)
   const syncAfterFileSystemMutation = useWorkbenchStore((s) => s.syncAfterFileSystemMutation)
   const openFilePreviewTab = useWorkbenchStore((s) => s.openFilePreviewTab)
@@ -91,6 +94,7 @@ export function FileExplorerPane({
       )
       setRootEntries(list)
       setChildrenMap({})
+      setExpanded({})
     } finally {
       setLoading(false)
     }
@@ -216,7 +220,7 @@ export function FileExplorerPane({
       showToast(t('explorer.toast.canvasSwitched', { name: entry.name }))
       return
     }
-    if (WEB_EXTS.has(entry.ext) && settings.openWebFilesInBrowser) {
+    if (WEB_EXTS.has(entry.ext)) {
       await openLocalInBrowserTab(entry.fullPath, entry.name)
       return
     }
@@ -239,7 +243,6 @@ export function FileExplorerPane({
     const isExpanded = Boolean(expanded[entry.fullPath])
     const isRenaming = renamingPath === entry.fullPath
     const isImage = IMAGE_EXTS.has(entry.ext)
-    const isWebFile = WEB_EXTS.has(entry.ext) || entry.ext === '.svg'
 
     if (isRenaming) {
       return (
@@ -419,7 +422,7 @@ export function FileExplorerPane({
       )
     }
 
-    const showExplicitBrowserOption = !settings.openWebFilesInBrowser && isWebFile
+    const showExplicitBrowserOption = entry.ext === '.svg'
     const isSelected = selectedPath === entry.fullPath
 
     return (
@@ -570,6 +573,28 @@ export function FileExplorerPane({
           className="flex h-6.5 w-6.5 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
         >
           <FolderPlus className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title={
+            settings.showHiddenFiles
+              ? t('files.toggleHidden.hide')
+              : t('files.toggleHidden.show')
+          }
+          aria-pressed={settings.showHiddenFiles}
+          onClick={() => updateSettings({ showHiddenFiles: !settings.showHiddenFiles })}
+          className={cn(
+            'flex h-6.5 w-6.5 shrink-0 cursor-pointer items-center justify-center rounded transition-colors',
+            settings.showHiddenFiles
+              ? 'bg-[var(--bg-muted)] text-[var(--text-primary)]'
+              : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+          )}
+        >
+          {settings.showHiddenFiles ? (
+            <Eye className="h-3.5 w-3.5" />
+          ) : (
+            <EyeOff className="h-3.5 w-3.5" />
+          )}
         </button>
         <button
           type="button"

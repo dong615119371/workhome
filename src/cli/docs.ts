@@ -5,7 +5,7 @@ import {
   VALID_EDGE_PATTERNS
 } from '@shared/canvasMutation'
 
-export const CLI_VERSION = '0.4.3'
+export const CLI_VERSION = '0.4.4'
 
 export const NON_DESTRUCTIVE_ERROR =
   'Workhome CLI is strictly non-destructive: existing canvases, cards, and edges can never be modified or deleted. Create a new canvas with `workhome canvas create <name>`, or append into empty space with `workhome canvas propose` / `workhome card add` / `workhome edge add`.'
@@ -26,14 +26,21 @@ export function buildHelpText(): string {
     '',
     'Read-only queries:',
     '  workhome guide                                        One-shot full Agent guide + examples + current state (alias: WorkHomeHelper)',
-    '  workhome status                                       Show current workspace and active canvas',
+    '  workhome status [--canvas <c>] [--json]               Show workspace, active canvas, and enriched canvas inventory',
     '  workhome schema                                       Print batch JSON Schema + minimal examples',
-    '  workhome canvas list [--json]                         List all .canvas files',
+    '  workhome canvas list [--json]                         List all .canvas files with absolute paths and link audit',
+    '  workhome canvas links [canvas] [--json]               List file / sub-canvas references inside a canvas',
+    '  workhome files [subpath] [--search <q>] [--hidden] [--max <n>] [--json]',
+    '                                                        List workspace files or search by name (read-only)',
     '  workhome canvas read [--canvas <c>] [--json]          Read full card/edge properties and bounding box',
     '  workhome canvas compile [--canvas <c>] [--mode concise|verbose] [--max-body <n>] [--write]',
     '  workhome card list [--canvas <c>] [--color <p>] [--prefix <A-Z>] [--json]',
     '  workhome card get <cid|id> [--canvas <c>] [--json]    Show one card with its incoming/outgoing edges',
     '  workhome edge list [--canvas <c>] [--node <cid|id>] [--json]',
+    '',
+    'Enriched status / canvas list fields (JSON):',
+    '  name, fileName, fullPath (absolute), compiledMarkdownPath (absolute), compiledMarkdownExists,',
+    '  nodeCount, updatedAt, isActive, linkedSubCanvases[{ cid, file, resolvedPath, exists, outsideWorkspace }]',
     '',
     'Non-destructive writes (full parity with the GUI visual vocabulary):',
     '  workhome canvas create <name> [--stdin|--file <p>|--data <json>] [--prefix <A-Z>] [--layout lr|tb|grid] [--allow-suffix]',
@@ -103,7 +110,14 @@ export function buildGuideText(context?: {
     '',
     'Quick example 3 — annotate with a single card and connect it:',
     '  workhome card add --title "Open question" --body "Boundary needs confirmation" --color amber --near C1 --json',
-    '  workhome edge add --from B1 --to C1 --label "annotation" --color amber --pattern dashed --json'
+    '  workhome edge add --from B1 --to C1 --label "annotation" --color amber --pattern dashed --json',
+    '',
+    'Quick example 4 — inspect workspace files (include hidden entries, cap the result set, or search):',
+    '  workhome files docs --hidden --max 50 --json',
+    '  workhome files --search spec --max 20 --json',
+    '',
+    'Quick example 5 — audit all local file / sub-canvas references in the active canvas:',
+    '  workhome canvas links --json'
   ].join('\n')
 }
 
@@ -159,6 +173,60 @@ export function buildSchemaPayload(): Record<string, unknown> {
             }
           }
         }
+      }
+    },
+    readOnlyCommands: {
+      status: {
+        syntax: 'workhome status [--canvas <c>] [--json]',
+        returns: {
+          workspaceFolder: 'absolute workspace path',
+          activeCanvas: 'name, fullPath, compiledMarkdownPath, compiledMarkdownExists, linkedSubCanvases (and canvas-list fields)',
+          canvases: 'enriched entries with absolute fullPath / compiledMarkdownPath and linkedSubCanvases'
+        }
+      },
+      canvasList: {
+        syntax: 'workhome canvas list [--json]',
+        itemFields: [
+          'name',
+          'fileName',
+          'fullPath',
+          'compiledMarkdownPath',
+          'compiledMarkdownExists',
+          'nodeCount',
+          'updatedAt',
+          'isActive',
+          'linkedSubCanvases'
+        ],
+        linkedSubCanvases: [
+          'cid',
+          'file',
+          'resolvedPath',
+          'exists',
+          'outsideWorkspace'
+        ]
+      },
+      files: {
+        syntax: 'workhome files [subpath] [--search <query>] [--hidden] [--max <n>] [--json]',
+        options: {
+          subpath: 'optional directory inside the workspace; escaping paths are rejected',
+          search: 'workspace-wide bounded filename/path search (returns absolute fullPath, relPath, isDir)',
+          hidden: 'include dotfiles / dot-directories (default: false)',
+          max: 'positive integer cap on returned entries (default: 200 for list, 24 for search)'
+        }
+      },
+      canvasLinks: {
+        syntax: 'workhome canvas links [canvas] [--json]',
+        linkFields: [
+          'cid',
+          'title',
+          'rawRef',
+          'kind',
+          'resolvedPath',
+          'exists',
+          'outsideWorkspace'
+        ],
+        kinds: ['sub-canvas', 'file'],
+        resolution: 'relative refs resolve from the canvas directory, then from the workspace root; outside-workspace refs report resolvedPath: null and outsideWorkspace: true'
       }
     },
     examples: {

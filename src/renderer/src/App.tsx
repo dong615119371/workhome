@@ -191,12 +191,14 @@ export function App(): React.JSX.Element {
 
         const writeAndFeed = async (
           markdown: string,
-          toastText: string
+          toastText: string,
+          variant: FeedScopeMode = 'full'
         ): Promise<{ fed: boolean; tabId: string | null }> => {
           const written = await window.workbench.writeCompiledMarkdown(
             workspaceFolder,
             activeCanvasName || t('app.untitledCanvas'),
-            markdown
+            markdown,
+            variant
           )
           const formattedAbs = formatPathForPrompt(written.latestPath)
           const cmdText = templateStr
@@ -226,7 +228,8 @@ export function App(): React.JSX.Element {
           })
           const res = await writeAndFeed(
             compiled.markdown,
-            t('app.toast.fedSelected', { count: selectedIds.length, rel: '{rel}' })
+            t('app.toast.fedSelected', { count: selectedIds.length, rel: '{rel}' }),
+            'selected'
           )
           if (res.fed) state.recordFedDoc(activePath, rawDoc, res.tabId, subCanvases)
           return
@@ -241,7 +244,8 @@ export function App(): React.JSX.Element {
             const compiled = compileCanvasToMarkdown(rawDoc, compileOptions)
             const res = await writeAndFeed(
               compiled.markdown,
-              t('app.toast.firstFeedBaseline', { rel: '{rel}' })
+              t('app.toast.firstFeedBaseline', { rel: '{rel}' }),
+              'full'
             )
             if (res.fed) state.recordFedDoc(activePath, rawDoc, res.tabId, subCanvases)
             return
@@ -256,7 +260,8 @@ export function App(): React.JSX.Element {
           }
           const res = await writeAndFeed(
             diff.markdown,
-            t('app.toast.diffFeed', { summary: formatDiffSummary(t, diff), rel: '{rel}' })
+            t('app.toast.diffFeed', { summary: formatDiffSummary(t, diff), rel: '{rel}' }),
+            'diff'
           )
           if (res.fed) state.recordFedDoc(activePath, rawDoc, res.tabId, subCanvases)
           return
@@ -265,7 +270,8 @@ export function App(): React.JSX.Element {
         const compiled = compileCanvasToMarkdown(rawDoc, compileOptions)
         const res = await writeAndFeed(
           compiled.markdown,
-          t('app.toast.feedFull', { rel: '{rel}' })
+          t('app.toast.feedFull', { rel: '{rel}' }),
+          'full'
         )
         if (res.fed) state.recordFedDoc(activePath, rawDoc, res.tabId, subCanvases)
       } catch (err) {

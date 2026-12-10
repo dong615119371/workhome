@@ -6,16 +6,20 @@ export {
 } from './pathGuard'
 export { createEmptyCanvasDoc, createStarterCanvasDoc } from './starterCanvas'
 export {
+  cleanupCompiledMarkdownForCanvas,
   createCanvasInWorkspace,
   duplicateCanvasFile,
   ensureWorkspaceReady,
+  getCompiledMarkdownPath,
   listCompiledSnapshots,
   listWorkspaceCanvases,
   loadSubCanvasBundle,
   readCanvasFile,
   renameCanvasFile,
   saveCanvasFile,
-  writeCompiledMarkdown
+  syncLiveCompiledMarkdown,
+  writeCompiledMarkdown,
+  type CompiledMarkdownVariant
 } from './canvasFiles'
 export {
   createWorkspaceFile,

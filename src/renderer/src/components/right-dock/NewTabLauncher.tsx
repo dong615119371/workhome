@@ -33,7 +33,6 @@ function normalizeUrlCandidate(input: string): string | null {
 export function NewTabLauncher({ tabId }: NewTabLauncherProps): React.JSX.Element {
   const { t } = useT()
   const workspaceFolder = useWorkbenchStore((s) => s.workspaceFolder)
-  const settings = useWorkbenchStore((s) => s.settings)
   const openRightFeatureTab = useWorkbenchStore((s) => s.openRightFeatureTab)
   const openFilePreviewTab = useWorkbenchStore((s) => s.openFilePreviewTab)
   const openLocalInBrowserTab = useWorkbenchStore((s) => s.openLocalInBrowserTab)
@@ -78,7 +77,7 @@ export function NewTabLauncher({ tabId }: NewTabLauncherProps): React.JSX.Elemen
   const urlCandidate = React.useMemo(() => normalizeUrlCandidate(query), [query])
 
   const openMatchedFile = (file: WorkspaceFileEntry): void => {
-    if ((file.ext === '.html' || file.ext === '.htm') && settings.openWebFilesInBrowser) {
+    if (file.ext === '.html' || file.ext === '.htm') {
       void openLocalInBrowserTab(file.fullPath, file.name, tabId)
       return
     }

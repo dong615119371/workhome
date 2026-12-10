@@ -940,4 +940,154 @@ describe('compileCanvasDiffToMarkdown', () => {
     expect(changed.markdown).toContain('#### Updated Cards')
     expect(changed.markdown).toContain('##### [C1] Old step\nv2')
   })
+
+  it('reports a CID-only rename as an updated card with the previous CID', () => {
+    const before: CanvasDoc = {
+      nodes: [card('n1', 'C2', 'Step', 'body'), card('n2', 'B1', 'Sibling')],
+      edges: []
+    }
+    const after: CanvasDoc = {
+      nodes: [card('n1', 'A1', 'Step', 'body'), card('n2', 'B1', 'Sibling')],
+      edges: []
+    }
+
+    const res = compileCanvasDiffToMarkdown(before, after, { canvasName: 'Rename' })
+    expect(res.hasChanges).toBe(true)
+    expect(res.addedCount).toBe(0)
+    expect(res.updatedCount).toBe(1)
+    expect(res.removedCount).toBe(0)
+    expect(res.markdown).toContain('## Updated Cards')
+    expect(res.markdown).toContain('### [A1] (renamed from [C2]) Step\nbody')
+    expect(res.markdown).not.toContain('## Added Cards')
+    expect(res.markdown).not.toContain('## Removed Cards')
+    // The renamed card must not be mistaken for a removal of the old CID
+    expect(res.markdown).not.toContain('- [C2] Step')
+
+    // Root card linked to a sub-canvas keeps its marker after a rename
+    const linkedAfter: CanvasDoc = {
+      nodes: [
+        { ...card('n1', 'A1', 'Step', 'body'), type: 'file', file: 'jin.canvas' },
+        card('n2', 'B1', 'Sibling')
+      ],
+      edges: []
+    }
+    const r2 = compileCanvasDiffToMarkdown(
+      {
+        nodes: [
+          { ...card('n1', 'C2', 'Step', 'body'), type: 'file', file: 'jin.canvas' },
+          card('n2', 'B1', 'Sibling')
+        ],
+        edges: []
+      },
+      linkedAfter,
+      { canvasName: 'Rename' }
+    )
+    expect(r2.updatedCount).toBe(1)
+    expect(r2.markdown).toContain('### [A1] (renamed from [C2]) Step\nbody\n[Sub: jin]')
+  })
+
+  it('keeps the rename note when a renamed card also changed title and body', () => {
+    const before: CanvasDoc = {
+      nodes: [card('n1', 'C2', 'Step', 'v1'), card('n2', 'B1', 'Sibling')],
+      edges: [{ id: 'e1', fromNode: 'n1', toNode: 'n2', label: 'next' }]
+    }
+    const after: CanvasDoc = {
+      nodes: [
+        card('n1', 'A1', 'Step renamed', 'v2'),
+        card('n2', 'B1', 'Sibling')
+      ],
+      edges: [{ id: 'e1', fromNode: 'n1', toNode: 'n2', label: 'next' }]
+    }
+
+    const res = compileCanvasDiffToMarkdown(before, after, { canvasName: 'Rename' })
+    expect(res.hasChanges).toBe(true)
+    expect(res.addedCount).toBe(0)
+    expect(res.updatedCount).toBe(1)
+    expect(res.removedCount).toBe(0)
+    expect(res.markdown).toContain('## Updated Cards')
+    expect(res.markdown).toContain('### [A1] (renamed from [C2]) Step renamed\nv2\n→ [B1] (next)')
+    expect(res.markdown).not.toContain('### [A1] Step renamed')
+
+    // Untagged rename + tag addition keeps both the note and the tag
+    const tagged: CanvasDoc = {
+      nodes: [card('n1', 'A1', 'Step renamed', 'v2', 'p0'), card('n2', 'B1', 'Sibling')],
+      edges: [{ id: 'e1', fromNode: 'n1', toNode: 'n2', label: 'next' }]
+    }
+    const r2 = compileCanvasDiffToMarkdown(before, tagged, { canvasName: 'Rename' })
+    expect(r2.markdown).toContain('### [A1] (renamed from [C2]) Step renamed #p0')
+  })
+
+  it('anchors changed sub-canvas diffs to their parent root card CIDs', () => {
+    const fileCard = (
+      id: string,
+      cid: string,
+      title: string,
+      file: string
+    ): CanvasDoc['nodes'][number] => ({
+      id,
+      type: 'file',
+      file,
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 100,
+      'x-wb': { cid, title }
+    })
+
+    const rootDoc: CanvasDoc = {
+      nodes: [fileCard('n1', 'C1', 'jin', 'jin.canvas')],
+      edges: []
+    }
+    const prevJin: CanvasDoc = { nodes: [card('m1', 'C1', 'Old step', 'v1')], edges: [] }
+    const nextJin: CanvasDoc = {
+      nodes: [card('m1', 'C1', 'Old step', 'v2')],
+      edges: []
+    }
+    const makeBundle = (doc: CanvasDoc): SubCanvasBundle => ({
+      rootKey: 'jinn.canvas',
+      entries: { 'jin.canvas': { key: 'jin.canvas', name: 'jin', relName: 'jin', doc } },
+      refMap: { 'jinn.canvas::jin.canvas': 'jin.canvas' }
+    })
+
+    const changed = compileCanvasDiffToMarkdown(rootDoc, rootDoc, {
+      canvasName: 'jinn',
+      prevSubCanvases: makeBundle(prevJin),
+      subCanvases: makeBundle(nextJin)
+    })
+    expect(changed.hasChanges).toBe(true)
+    expect(changed.subCanvasChangedCount).toBe(1)
+    expect(changed.addedCount).toBe(0)
+    expect(changed.updatedCount).toBe(0)
+    expect(changed.markdown).toContain('### Sub1: jin (diff) (linked from [C1])')
+    expect(changed.markdown).toContain('##### [C1] Old step\nv2')
+
+    // Several root cards linking the same sub-canvas list every parent CID in document order
+    const multiRoot: CanvasDoc = {
+      nodes: [
+        fileCard('n1', 'C1', 'jin', 'jin.canvas'),
+        fileCard('n2', 'C3', 'jin again', 'jin.canvas')
+      ],
+      edges: []
+    }
+    const multi = compileCanvasDiffToMarkdown(multiRoot, multiRoot, {
+      canvasName: 'jinn',
+      prevSubCanvases: makeBundle(prevJin),
+      subCanvases: makeBundle(nextJin)
+    })
+    expect(multi.subCanvasChangedCount).toBe(1)
+    expect(multi.markdown).toContain('### Sub1: jin (diff) (linked from [C1], [C3])')
+
+    // A root card that lost its link contributes no parent CID to the heading
+    const unlinked: CanvasDoc = {
+      nodes: [card('n1', 'C1', 'jin', 'detached')],
+      edges: []
+    }
+    const withoutLink = compileCanvasDiffToMarkdown(unlinked, unlinked, {
+      canvasName: 'jinn',
+      prevSubCanvases: makeBundle(prevJin),
+      subCanvases: makeBundle(nextJin)
+    })
+    expect(withoutLink.hasChanges).toBe(false)
+    expect(withoutLink.markdown).toContain('(no changes since last feed)')
+  })
 })
