@@ -71,8 +71,9 @@
   - `lib/utils.ts` — `cn()` class-name merge helper
   - `lib/compileFeed.ts` — shared `normalizePathKey`, `makeFedBaselineKey`, `formatPathForPrompt`, `resolveEffectiveFeedTerminalId`, `toCompileOptions`, and `formatDiffSummary` helpers used by quick-feed and the compile preview
   - `lib/i18n.ts` — renderer i18n helper: `getActiveLocale()`, imperative `t()`, and the `useT()` hook that subscribes to `settings.locale` so switching language re-renders the whole UI instantly
+  - `lib/terminalFocus.ts` — pure helpers for defaulting idle focus and unfocused keyboard input to the visible terminal when no modal/menu/canvas text input is open
 - `scripts/visual-audit*.{mjs,cjs}` — zero-dependency headless Electron (`show: false`) visual QA screenshot runner outputting PNGs into `misc/visual-audit/`
-- `tests/` — Vitest suites: `alignmentGuides`, `canvasCodec`, `canvasMutation`, `cli`, `compileFeed`, `compiler`, `edgeRouter`, `i18n`, `storage`, `terminalThemes`, `updater`, `workspaceFs`
+- `tests/` — Vitest suites: `alignmentGuides`, `canvasCodec`, `canvasMutation`, `cli`, `compileFeed`, `compiler`, `edgeRouter`, `i18n`, `storage`, `terminalFocus`, `terminalThemes`, `updater`, `workspaceFs`
 - `build/portable/` & `electron-builder.yml` — Windows x64 portable `.zip` packaging config, root `workhome.cmd` / `WorkHomeHelper.cmd` wrappers, and portable quickstart (`使用说明.txt`)
 - `README.md`, `README.en.md`, `docs/assets/`, `LICENSE`, `NOTICE`, `CHANGELOG.md` — bilingual project documentation, adaptive dark/light README screenshots & demo GIF, Apache-2.0 license & attribution notice, and release changelog
 

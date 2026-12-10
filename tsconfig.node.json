@@ -24,6 +24,7 @@
     "src/shared/**/*",
     "src/renderer/src/lib/compileFeed.ts",
     "src/renderer/src/lib/storage.ts",
+    "src/renderer/src/lib/terminalFocus.ts",
     "src/renderer/src/store/canvasCodec.ts",
     "src/renderer/src/store/terminalDraftStore.ts",
     "src/renderer/src/store/types.ts",

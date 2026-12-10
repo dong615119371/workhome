@@ -18,7 +18,13 @@ import {
 } from 'lucide-react'
 import { getTerminalColorScheme } from '@shared/terminalThemes'
 import { useWorkbenchStore } from '@/store/workbenchStore'
+import { useTerminalDraftStore } from '@/store/terminalDraftStore'
 import { TerminalComposer } from '@/components/TerminalComposer'
+import {
+  classifyGlobalTerminalKey,
+  isInsideTerminalInput,
+  isNonTerminalEditable
+} from '@/lib/terminalFocus'
 import { useT } from '@/lib/i18n'
 
 export interface TerminalPaneHandle {
@@ -204,29 +210,33 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
       [updateSettings]
     )
 
-    const focusPreferredInput = React.useCallback(() => {
-      const s = useWorkbenchStore.getState()
-      if (s.settingsOpen || s.commandPaletteOpen || s.subCanvasDialogTarget) return
-      const active = document.activeElement as HTMLElement | null
-      if (
-        active &&
-        !active.classList.contains('xterm-helper-textarea') &&
-        (active.tagName === 'INPUT' ||
-          active.tagName === 'TEXTAREA' ||
-          active.tagName === 'SELECT' ||
-          active.isContentEditable)
-      ) {
-        return
-      }
-      const composerTextarea = sectionRef.current?.querySelector<HTMLTextAreaElement>(
-        'textarea:not(.xterm-helper-textarea)'
-      )
-      if (composerTextarea && composerTextarea.offsetParent !== null) {
-        composerTextarea.focus()
-        return
-      }
-      termRef.current?.focus()
-    }, [])
+    const focusPreferredInput = React.useCallback(
+      (opts?: { allowWhenCanvasSelected?: boolean }): 'composer' | 'xterm' | null => {
+        const s = useWorkbenchStore.getState()
+        if (s.settingsOpen || s.commandPaletteOpen || s.subCanvasDialogTarget) return null
+        if (document.querySelector('[role="dialog"], [role="menu"]')) return null
+        const active = document.activeElement as HTMLElement | null
+        if (isNonTerminalEditable(active)) return null
+        if (!opts?.allowWhenCanvasSelected) {
+          const hasSelection =
+            s.nodes.some((n) => n.selected) || s.edges.some((ed) => ed.selected)
+          if (hasSelection) return null
+        }
+        const composerTextarea = sectionRef.current?.querySelector<HTMLTextAreaElement>(
+          'textarea:not(.xterm-helper-textarea)'
+        )
+        if (composerTextarea && composerTextarea.offsetParent !== null) {
+          composerTextarea.focus()
+          return 'composer'
+        }
+        if (termRef.current) {
+          termRef.current.focus()
+          return 'xterm'
+        }
+        return null
+      },
+      []
+    )
 
     React.useImperativeHandle(
       ref,
@@ -238,7 +248,7 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
             return false
           }
           void window.workbench.ptyInjectCommand(sid, text, submit)
-          focusPreferredInput()
+          focusPreferredInput({ allowWhenCanvasSelected: true })
           return true
         },
         injectRaw: (text: string) => {
@@ -248,13 +258,13 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
             return
           }
           void window.workbench.ptyWrite(sid, text)
-          focusPreferredInput()
+          focusPreferredInput({ allowWhenCanvasSelected: true })
         },
         restart: () => {
           void startSession(workspaceFolder)
         },
         focus: () => {
-          focusPreferredInput()
+          focusPreferredInput({ allowWhenCanvasSelected: true })
         },
         fit: safeFit
       }),
@@ -431,10 +441,113 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
       if (!visible) return
       const timer = setTimeout(() => {
         safeFit()
-        focusPreferredInput()
+        focusPreferredInput({ allowWhenCanvasSelected: true })
       }, 20)
       return () => clearTimeout(timer)
     }, [visible, safeFit, focusPreferredInput])
+
+    // Default idle focus & unfocused keystrokes to this visible terminal whenever
+    // no modal, menu, webview, or canvas/UI text input is open.
+    React.useEffect(() => {
+      if (!visible) return
+      let rafId: number | null = null
+
+      const scheduleIdleFocus = (allowWhenCanvasSelected = false): void => {
+        if (rafId !== null) cancelAnimationFrame(rafId)
+        rafId = requestAnimationFrame(() => {
+          rafId = null
+          if (window.getSelection()?.toString()) return
+          const active = document.activeElement as HTMLElement | null
+          if (isInsideTerminalInput(active) || isNonTerminalEditable(active)) return
+          focusPreferredInput({ allowWhenCanvasSelected })
+        })
+      }
+
+      const onWindowFocus = (): void => {
+        scheduleIdleFocus(false)
+      }
+
+      const onFocusOut = (e: FocusEvent): void => {
+        const prev = e.target as HTMLElement | null
+        if (!isNonTerminalEditable(prev)) return
+        // User just finished editing a canvas card / search input / rename field
+        scheduleIdleFocus(false)
+      }
+
+      const onPointerUp = (e: PointerEvent): void => {
+        if (e.button !== 0) return
+        const target = e.target as HTMLElement | null
+        if (!target) return
+        if (
+          isInsideTerminalInput(target) ||
+          isNonTerminalEditable(target) ||
+          target.closest('[role="dialog"], [role="menu"], webview')
+        ) {
+          return
+        }
+        // When clicking/panning empty canvas or chrome without selecting cards,
+        // return cursor focus to the terminal so IME/voice/typing works immediately.
+        scheduleIdleFocus(false)
+      }
+
+      const onGlobalKeyDown = (e: KeyboardEvent): void => {
+        const active = document.activeElement as HTMLElement | null
+        if (isInsideTerminalInput(active) || isNonTerminalEditable(active)) return
+        const s = useWorkbenchStore.getState()
+        if (s.settingsOpen || s.commandPaletteOpen || s.subCanvasDialogTarget) return
+        if (document.querySelector('[role="dialog"], [role="menu"]')) return
+
+        const hasCanvasSelection =
+          s.nodes.some((n) => n.selected) || s.edges.some((ed) => ed.selected)
+        const action = classifyGlobalTerminalKey(e, hasCanvasSelection)
+        if (action.kind === 'ignore') return
+
+        const focusedTarget = focusPreferredInput({ allowWhenCanvasSelected: true })
+        if (!focusedTarget) return
+
+        if (action.kind === 'focus-only') {
+          return
+        }
+
+        if (focusedTarget === 'composer') {
+          if (action.kind === 'text') {
+            e.preventDefault()
+            const prev = useTerminalDraftStore.getState().drafts[tabId] ?? ''
+            useTerminalDraftStore.getState().setDraft(tabId, prev + action.text)
+          } else if (action.kind === 'pty-sequence' && action.composerEditable === 'backspace') {
+            e.preventDefault()
+            const prev = useTerminalDraftStore.getState().drafts[tabId] ?? ''
+            if (prev.length > 0) {
+              useTerminalDraftStore.getState().setDraft(tabId, prev.slice(0, -1))
+            }
+          }
+          return
+        }
+
+        const sid = sessionIdRef.current
+        if (!sid) return
+        if (action.kind === 'text') {
+          e.preventDefault()
+          void window.workbench.ptyWrite(sid, action.text)
+        } else if (action.kind === 'pty-sequence') {
+          e.preventDefault()
+          void window.workbench.ptyWrite(sid, action.seq)
+        }
+      }
+
+      window.addEventListener('focus', onWindowFocus)
+      window.addEventListener('focusout', onFocusOut)
+      window.addEventListener('pointerup', onPointerUp)
+      window.addEventListener('keydown', onGlobalKeyDown, true)
+
+      return () => {
+        if (rafId !== null) cancelAnimationFrame(rafId)
+        window.removeEventListener('focus', onWindowFocus)
+        window.removeEventListener('focusout', onFocusOut)
+        window.removeEventListener('pointerup', onPointerUp)
+        window.removeEventListener('keydown', onGlobalKeyDown, true)
+      }
+    }, [visible, tabId, focusPreferredInput])
 
     // Live-sync color scheme & typography settings without restarting shell
     React.useEffect(() => {

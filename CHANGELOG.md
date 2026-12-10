@@ -2,6 +2,13 @@
 
 All notable changes to **Workhome（工作屋）** are documented in this file.
 
+## [0.4.5] - 2026-12-10
+
+### Fixes
+- **Global Idle Focus & Keystroke Redirection to Terminal**:
+  - Whenever the terminal tab is visible and no modal, menu, embedded webview, or canvas/UI text input is active, idle focus automatically returns to the terminal (or its expanded floating composer) after exiting card/input editing, clicking/panning empty canvas, or refocusing the window.
+  - Added capture-phase global keystroke redirection (`src/renderer/src/lib/terminalFocus.ts` + `TerminalPane.tsx`) so typing printable characters or triggering IME composition while focus sits on the canvas or app chrome immediately focuses the terminal and forwards the first keystroke without dropping characters, while preserving canvas selection shortcuts (`Delete`, `Backspace`, `Ctrl+C`/`D`/`Z`).
+
 ## [0.4.4] - 2026-12-10
 
 ### Highlights

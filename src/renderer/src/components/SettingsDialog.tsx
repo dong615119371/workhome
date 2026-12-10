@@ -582,7 +582,7 @@ export function SettingsDialog(): React.JSX.Element {
                   <SettingGroup title={t('settings.group.about')}>
                     <SettingRow
                       label={t('settings.about.version', {
-                        version: appMeta?.version ?? '0.4.4'
+                        version: appMeta?.version ?? '0.4.5'
                       })}
                       desc={t('settings.about.source', {
                         repo: appMeta?.repoSlug ?? 'dong615119371/workhome',

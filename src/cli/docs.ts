@@ -5,7 +5,7 @@ import {
   VALID_EDGE_PATTERNS
 } from '@shared/canvasMutation'
 
-export const CLI_VERSION = '0.4.4'
+export const CLI_VERSION = '0.4.5'
 
 export const NON_DESTRUCTIVE_ERROR =
   'Workhome CLI is strictly non-destructive: existing canvases, cards, and edges can never be modified or deleted. Create a new canvas with `workhome canvas create <name>`, or append into empty space with `workhome canvas propose` / `workhome card add` / `workhome edge add`.'

@@ -373,7 +373,7 @@ const mockApi = {
   // App / updater
   getAppMeta: async () => ({
     name: 'Workhome',
-    version: '0.4.4',
+    version: '0.4.5',
     isPackaged: false,
     platform: 'win32',
     arch: 'x64',
@@ -381,17 +381,17 @@ const mockApi = {
   }),
   checkForUpdates: async () => ({
     status: 'up-to-date',
-    currentVersion: '0.4.4',
+    currentVersion: '0.4.5',
     repoSlug: 'dong615119371/workhome',
     checkedAt: Date.now()
   }),
   downloadUpdate: async (release) => ({
     status: 'downloaded',
-    version: (release && release.version) || '0.4.4',
+    version: (release && release.version) || '0.4.5',
     receivedBytes: 1024,
     totalBytes: 1024,
     percent: 100,
-    filePath: `${WORKSPACE_FOLDER}\\updates\\workhome-0.4.4.zip`
+    filePath: `${WORKSPACE_FOLDER}\\updates\\workhome-0.4.5.zip`
   }),
   applyDownloadedUpdate: async () => ({
     ok: true,
