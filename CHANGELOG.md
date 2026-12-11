@@ -2,6 +2,14 @@
 
 All notable changes to **Workhome（工作屋）** are documented in this file.
 
+## [0.4.8] - 2026-12-11
+
+### Hotfix & Verification
+- **Fixed Main-Process Startup Crash in `v0.4.7`**:
+  - Fixed an accidental self-recursion inside `handleMainIpc` in `src/main/index.ts` (`handleMainIpc(...)` -> `ipcMain.handle(...)`) that caused `RangeError: Maximum call stack size exceeded` during `registerIpc()` at startup.
+- **Added Headless Real-Main-Process Smoke Test**:
+  - Added `scripts/smoke-main.mjs` and `scripts/smoke-main-runner.cjs` to run the real production `out/main/index.js`, `out/preload/index.js`, and `out/renderer/index.html` headlessly against an isolated temporary `userData`/`Documents` directory, verifying `sandbox: true`, IPC sender guard (`assertTrustedIpcSender`), default workspace + canvas mount, and ConPTY spawn/kill.
+
 ## [0.4.7] - 2026-12-11
 
 ### Security & Data Integrity

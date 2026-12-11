@@ -284,7 +284,7 @@ function registerIpc(): void {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     handler: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown
   ): void => {
-    handleMainIpc(channel, (event, ...args) => {
+    ipcMain.handle(channel, (event, ...args) => {
       assertTrustedIpcSender(event)
       return handler(event, ...args)
     })

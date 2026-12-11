@@ -8,6 +8,7 @@
   - `pnpm typecheck` — runs `tsconfig.node.json` and `tsconfig.web.json`
   - `pnpm test` — runs `vitest run`
   - `pnpm build` — builds `main`, `preload`, and `renderer` bundles
+  - `node scripts/smoke-main.mjs` — headless real-main-process smoke test (`out/main/index.js` + `out/preload/index.js` + `out/renderer/index.html`, isolated temp userData/documents)
   - `node scripts/visual-audit.mjs` — captures headless Electron (`show: false`) visual QA screenshots into gitignored `misc/visual-audit/`
   - `pnpm package:win` — builds and packages Windows x64 portable `.zip` into `release/` via `electron-builder.yml`
 
@@ -84,6 +85,7 @@
   - `lib/terminalImeGuard.ts` — 3-layer direct xterm.js Windows TSF / voice IME double-input guard
   - `lib/terminalSearch.ts` — pure zero-dependency xterm buffer search & match navigation helpers
   - `lib/terminalTabTitle.ts` — terminal tab duplicate indexing & first-command auto-naming helpers
+- `scripts/smoke-main*.{mjs,cjs}` — zero-dependency headless real-main-process smoke test verifying `out/main/index.js`, `out/preload/index.js`, IPC sender guard, renderer mount, and PTY spawn
 - `scripts/visual-audit*.{mjs,cjs}` — zero-dependency headless Electron (`show: false`) visual QA screenshot runner outputting PNGs into `misc/visual-audit/`
 - `tests/` — Vitest suites: `alignmentGuides`, `canvasArrange`, `canvasCodec`, `canvasMutation`, `canvasSelection`, `canvasTree`, `cli`, `compileFeed`, `compiler`, `edgeRouter`, `i18n`, `localPreviewServer`, `storage`, `terminalFocus`, `terminalImeGuard`, `terminalSearch`, `terminalTabTitle`, `terminalThemes`, `updater`, `workspaceFs`
 - `build/portable/` & `electron-builder.yml` — Windows x64 portable `.zip` packaging config, root `workhome.cmd` / `WorkHomeHelper.cmd` wrappers, and portable quickstart (`使用说明.txt`)
@@ -104,7 +106,7 @@
 | `.canvas` sub-canvas link cards, sidebar tree & breadcrumb navigation | `src/renderer/src/store/canvasCodec.ts`, `src/renderer/src/store/slices/workspaceSlice.ts`, `src/renderer/src/lib/canvasTree.ts`, `src/main/fs/canvasFiles.ts`, `CardNode.tsx`, `CanvasView.tsx`, `WorkspaceSidebar.tsx`, `src/renderer/src/components/canvas/SubCanvasDialog.tsx` |
 | Terminal direct IME guard, `Ctrl+F` search, smart tab titles & focus | `src/renderer/src/components/TerminalPane.tsx`, `src/renderer/src/lib/terminalImeGuard.ts`, `src/renderer/src/lib/terminalSearch.ts`, `src/renderer/src/lib/terminalTabTitle.ts`, `src/renderer/src/lib/terminalFocus.ts` |
 | Persistence keys & 3-tier storage helpers (incl. recent workspaces) | `src/renderer/src/lib/storage.ts`, `src/renderer/src/store/slices/uiSettingsSlice.ts`, `src/renderer/src/store/slices/workspaceSlice.ts`, `src/renderer/src/App.tsx` |
-| Headless visual regression screenshot audit | `scripts/visual-audit.mjs`, `scripts/visual-audit-main.cjs`, `scripts/visual-audit-preload.cjs` |
+| Headless real-main smoke & visual regression audit | `scripts/smoke-main.mjs`, `scripts/smoke-main-runner.cjs`, `scripts/visual-audit.mjs`, `scripts/visual-audit-main.cjs`, `scripts/visual-audit-preload.cjs` |
 | Workspace files, search, Git diff, IPC channels | `src/main/fs/*`, `src/main/index.ts`, `src/preload/index.ts` |
 | Right dock tabs, built-in browser, file viewer, terminal (palettes & right-click modes) | `src/shared/terminalThemes.ts`, `src/renderer/src/store/slices/dockSlice.ts`, `src/renderer/src/components/right-dock/*`, `TerminalPane.tsx`, `src/main/ptyManager.ts` |
 | Layout, CSS tokens, themes, persisted settings | `src/renderer/src/App.tsx`, `src/renderer/src/index.css`, `src/renderer/src/store/slices/uiSettingsSlice.ts`, `SettingsDialog.tsx` |
