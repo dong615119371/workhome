@@ -1,5 +1,6 @@
 import { app, net, shell } from 'electron'
 import { spawn } from 'child_process'
+import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import pkg from '../../package.json'
@@ -12,15 +13,20 @@ import type {
 } from '@shared/types'
 import {
   buildUpdateCheckFromRelease,
+  extractAssetSha256,
+  isTrustedReleaseAssetUrl,
   parseGithubExpandedAssetsHtml,
   parseGithubRepoSlug,
   parseGithubWebLatestJson,
+  type GithubReleaseAssetRaw,
   type GithubReleaseRaw
 } from '@shared/updater'
 import { assertInsideWorkspace, sanitizeEntryName } from './fs'
 
 const CHECK_TIMEOUT_MS = 12_000
 const DOWNLOAD_TIMEOUT_MS = 180_000
+const MAX_UPDATE_BYTES = 300 * 1024 * 1024
+const MAX_DOWNLOAD_REDIRECTS = 8
 
 function escapePsSingleQuoted(value: string): string {
   return value.replace(/'/g, "''")
@@ -28,6 +34,18 @@ function escapePsSingleQuoted(value: string): string {
 
 export class UpdaterService {
   private downloading = false
+  private lastCheckedSha256 = new Map<string, string>()
+
+  private recordAssetDigests(assets?: GithubReleaseAssetRaw[]): void {
+    if (!Array.isArray(assets)) return
+    for (const asset of assets) {
+      const url = typeof asset?.browser_download_url === 'string' ? asset.browser_download_url : ''
+      const sha256 = extractAssetSha256(asset)
+      if (url && sha256) {
+        this.lastCheckedSha256.set(url, sha256)
+      }
+    }
+  }
 
   resolveRepoSlug(): string {
     const envSlug = parseGithubRepoSlug(process.env.WORKHOME_UPDATE_REPO)
@@ -145,6 +163,7 @@ export class UpdaterService {
       clearTimeout(assetsTimer)
     }
 
+    this.recordAssetDigests(release.assets)
     return buildUpdateCheckFromRelease(
       release,
       meta.version,
@@ -187,6 +206,7 @@ export class UpdaterService {
 
       if (res.ok) {
         const raw = (await res.json()) as GithubReleaseRaw
+        this.recordAssetDigests(raw.assets)
         return buildUpdateCheckFromRelease(
           raw,
           meta.version,
@@ -234,6 +254,46 @@ export class UpdaterService {
     }
   }
 
+  private async fetchTrustedAssetResponse(
+    initialUrl: string,
+    repoSlug: string,
+    signal: AbortSignal
+  ): Promise<Response> {
+    let currentUrl = initialUrl
+    for (let hop = 0; hop <= MAX_DOWNLOAD_REDIRECTS; hop += 1) {
+      if (!isTrustedReleaseAssetUrl(currentUrl, repoSlug)) {
+        throw new Error('Untrusted update asset URL — download aborted')
+      }
+
+      const res = await net.fetch(currentUrl, {
+        headers: { 'User-Agent': `Workhome/${pkg.version}` },
+        redirect: 'manual',
+        signal
+      })
+
+      if (res.url && !isTrustedReleaseAssetUrl(res.url, repoSlug)) {
+        throw new Error('Update download redirected to an untrusted host')
+      }
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers?.get('location')
+        if (!location) {
+          throw new Error(`Download redirect missing Location header (HTTP ${res.status})`)
+        }
+        const nextUrl = new URL(location, currentUrl).toString()
+        if (!isTrustedReleaseAssetUrl(nextUrl, repoSlug)) {
+          throw new Error('Update download redirected to an untrusted host')
+        }
+        currentUrl = nextUrl
+        continue
+      }
+
+      return res
+    }
+
+    throw new Error('Too many redirects while downloading update')
+  }
+
   async downloadUpdate(
     release: UpdateReleaseInfo,
     onProgress: (event: UpdateDownloadProgressEvent) => void
@@ -241,10 +301,14 @@ export class UpdaterService {
     if (this.downloading) {
       throw new Error('An update download is already in progress')
     }
-    if (!release.assetUrl || !release.assetUrl.startsWith('https://')) {
-      throw new Error('This release has no HTTPS installer asset — download it manually from the release page')
+    const repoSlug = this.resolveRepoSlug()
+    if (!release.assetUrl || !isTrustedReleaseAssetUrl(release.assetUrl, repoSlug)) {
+      throw new Error(
+        'This release has no trusted HTTPS installer asset — download it manually from the release page'
+      )
     }
 
+    const expectedSha256 = this.lastCheckedSha256.get(release.assetUrl) ?? null
     const updatesDir = this.getUpdatesDir()
     fs.mkdirSync(updatesDir, { recursive: true })
 
@@ -259,18 +323,20 @@ export class UpdaterService {
     const timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS)
 
     try {
-      const res = await net.fetch(release.assetUrl, {
-        headers: { 'User-Agent': `Workhome/${pkg.version}` },
-        signal: controller.signal
-      })
+      const res = await this.fetchTrustedAssetResponse(release.assetUrl, repoSlug, controller.signal)
       if (!res.ok || !res.body) {
         throw new Error(`Download failed (HTTP ${res.status})`)
       }
 
       const headerLen = Number(res.headers.get('content-length') || '0')
+      if (Number.isFinite(headerLen) && headerLen > MAX_UPDATE_BYTES) {
+        throw new Error('Update package exceeds maximum allowed size (300 MB)')
+      }
+
       const totalBytes = headerLen > 0 ? headerLen : release.assetSize || 0
       const outStream = fs.createWriteStream(tmpPath)
       const reader = res.body.getReader()
+      const hash = expectedSha256 ? crypto.createHash('sha256') : null
       let receivedBytes = 0
       let lastEmitAt = 0
 
@@ -280,7 +346,13 @@ export class UpdaterService {
           if (done) break
           if (value && value.byteLength > 0) {
             receivedBytes += value.byteLength
-            if (!outStream.write(Buffer.from(value))) {
+            if (receivedBytes > MAX_UPDATE_BYTES) {
+              controller.abort()
+              throw new Error('Update package exceeds maximum allowed size (300 MB)')
+            }
+            const buf = Buffer.from(value)
+            hash?.update(buf)
+            if (!outStream.write(buf)) {
               await new Promise<void>((resolve) => outStream.once('drain', resolve))
             }
             const now = Date.now()
@@ -306,6 +378,15 @@ export class UpdaterService {
 
       if (receivedBytes <= 0) {
         throw new Error('Downloaded file is empty — please retry')
+      }
+
+      if (hash && expectedSha256) {
+        const actualSha256 = hash.digest('hex').toLowerCase()
+        if (actualSha256 !== expectedSha256) {
+          throw new Error(
+            'Update package SHA-256 checksum mismatch — file may be corrupted or tampered'
+          )
+        }
       }
 
       fs.renameSync(tmpPath, targetPath)
@@ -393,6 +474,18 @@ export class UpdaterService {
       `  Start-Sleep -Milliseconds 500`,
       `}`,
       `if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }`,
+      `Add-Type -AssemblyName System.IO.Compression.FileSystem`,
+      `$zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)`,
+      `try {`,
+      `  foreach ($entry in $zip.Entries) {`,
+      `    $entryName = $entry.FullName`,
+      `    if ($entryName -match '(^|[\\\\/])\\.\\.([\\\\/]|$)' -or $entryName.StartsWith('/') -or $entryName.StartsWith('\\') -or $entryName -match '^[A-Za-z]:') {`,
+      `      throw "Unsafe zip entry path detected: $entryName"`,
+      `    }`,
+      `  }`,
+      `} finally {`,
+      `  $zip.Dispose()`,
+      `}`,
       `Expand-Archive -LiteralPath $zipPath -DestinationPath $staging -Force`,
       `$entries = Get-ChildItem -LiteralPath $staging`,
       `$sourceRoot = $staging`,
@@ -417,11 +510,20 @@ export class UpdaterService {
         windowsHide: true
       }
     )
-    child.unref()
 
-    setTimeout(() => {
-      app.quit()
-    }, 250)
+    let spawnFailed = false
+    let quitScheduled = false
+    child.on('error', () => {
+      spawnFailed = true
+    })
+    child.on('spawn', () => {
+      if (spawnFailed || quitScheduled) return
+      quitScheduled = true
+      child.unref()
+      setTimeout(() => {
+        app.quit()
+      }, 250)
+    })
 
     return {
       ok: true,

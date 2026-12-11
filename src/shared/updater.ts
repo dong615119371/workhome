@@ -4,6 +4,7 @@ export interface GithubReleaseAssetRaw {
   name?: string
   browser_download_url?: string
   size?: number
+  digest?: string | null
 }
 
 export interface GithubReleaseRaw {
@@ -103,6 +104,53 @@ export function parseGithubRepoSlug(raw?: string | { url?: string } | null): str
   if (urlMatch) return `${urlMatch[1]}/${urlMatch[2]}`
 
   return null
+}
+
+/**
+ * Extracts a lowercase 64-char SHA-256 hex digest from a GitHub release asset's
+ * `digest` field (e.g. `"sha256:abcd..."`), or returns `null` if absent/invalid.
+ */
+export function extractAssetSha256(asset?: GithubReleaseAssetRaw | null): string | null {
+  const raw = typeof asset?.digest === 'string' ? asset.digest.trim() : ''
+  const match = /^sha256:([0-9a-f]{64})$/i.exec(raw)
+  return match ? match[1].toLowerCase() : null
+}
+
+const TRUSTED_CDN_HOSTS = new Set([
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com'
+])
+
+/**
+ * Validates that a release asset download or redirect URL uses HTTPS without
+ * embedded credentials and points only to the configured GitHub repository's
+ * release downloads or GitHub's official release asset CDN hosts.
+ */
+export function isTrustedReleaseAssetUrl(rawUrl: string, repoSlug: string): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl)
+  } catch {
+    return false
+  }
+
+  if (parsed.protocol !== 'https:') return false
+  if (parsed.username !== '' || parsed.password !== '') return false
+
+  const host = parsed.hostname.toLowerCase()
+  if (TRUSTED_CDN_HOSTS.has(host)) {
+    return true
+  }
+
+  if (host === 'github.com') {
+    const cleanSlug = repoSlug.trim().toLowerCase()
+    if (!cleanSlug || !cleanSlug.includes('/')) return false
+    const expectedPrefix = `/${cleanSlug}/releases/download/`
+    return parsed.pathname.toLowerCase().startsWith(expectedPrefix)
+  }
+
+  return false
 }
 
 /**

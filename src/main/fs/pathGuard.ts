@@ -7,6 +7,7 @@ export interface FileLockOptions {
 }
 
 const lockSleepSignal = new Int32Array(new SharedArrayBuffer(4))
+const heldLocks = new Set<string>()
 
 function sleepSync(ms: number): void {
   if (ms <= 0) return
@@ -92,6 +93,11 @@ export function withFileLockSync<T>(
   fn: () => T,
   options: FileLockOptions = {}
 ): T {
+  const lockKey = path.resolve(targetPath).toLowerCase()
+  if (heldLocks.has(lockKey)) {
+    return fn()
+  }
+
   const timeoutMs = options.timeoutMs ?? 3000
   const staleMs = options.staleMs ?? 10_000
   const lockPath = `${targetPath}.wb.lock`
@@ -166,9 +172,11 @@ export function withFileLockSync<T>(
     }
   }
 
+  heldLocks.add(lockKey)
   try {
     return fn()
   } finally {
+    heldLocks.delete(lockKey)
     try {
       // Only release the lock if we still own it (protects a new holder after stale reclaim)
       const current = fs.readFileSync(lockPath, 'utf8')

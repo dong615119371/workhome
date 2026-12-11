@@ -2,9 +2,7 @@ import { allocateNextCid, isImageFilePath, type CanvasNodeRaw } from '@shared/ty
 import { computeCanvasBounds } from '@shared/canvasLayout'
 import { STORAGE_KEYS, readLocalJson, writeLocalJson } from '@/lib/storage'
 import { flowToRawDoc, rawDocToFlow } from '../canvasCodec'
-import { makeTabId } from './dockSlice'
 import type {
-  RightTab,
   SaveController,
   WorkbenchSliceCreator,
   WorkspaceSlice
@@ -112,6 +110,11 @@ function nodeContentFingerprint(node: {
 export function createWorkspaceSlice(
   saveCtrl: SaveController
 ): WorkbenchSliceCreator<WorkspaceSlice> {
+  // Tracks node IDs known from the last disk read/write of the active canvas so
+  // external CLI additions arriving during a dirty debounce window are merged
+  // non-destructively rather than overwritten by the next autosave.
+  let lastDiskNodeIds = new Set<string>()
+
   return (set, get) => ({
     workspaceFolder: '',
     recentWorkspaces: loadRecentWorkspaces(),
@@ -142,40 +145,24 @@ export function createWorkspaceSlice(
       await get().flushSaveNow()
       const info = await window.workbench.selectWorkspaceFolder()
       if (!info) return
-      set((prev) => {
-        // Close stale file-view tabs belonging to the previous workspace
-        const keptTabs = prev.rightTabs.filter((t) => t.type !== 'file-view')
-        const finalTabs: RightTab[] =
-          keptTabs.length > 0
-            ? keptTabs
-            : [
-                {
-                  id: makeTabId('newtab'),
-                  type: 'newtab',
-                  title: tIn(get().settings.locale, 'dock.newTabTitle'),
-                  titleKey: 'dock.newTabTitle'
-                }
-              ]
-        const activeStillExists = finalTabs.some((t) => t.id === prev.activeRightTabId)
-        return {
-          workspaceFolder: info.folderPath,
-          recentWorkspaces: recordRecentWorkspace(prev.recentWorkspaces, info.folderPath),
-          canvases: info.canvases,
-          activeCanvasPath: null,
-          activeCanvasName: '',
-          activeCanvasReadOnly: false,
-          canvasBreadcrumbs: [],
-          nodes: [],
-          edges: [],
-          nextCid: 1,
-          past: [],
-          future: [],
-          activeEdgeId: null,
-          recentlyMutatedIds: [],
-          rightTabs: finalTabs,
-          activeRightTabId: activeStillExists ? prev.activeRightTabId : finalTabs[0].id
-        }
-      })
+      lastDiskNodeIds = new Set()
+      get().closeFileViewTabs()
+      set((prev) => ({
+        workspaceFolder: info.folderPath,
+        recentWorkspaces: recordRecentWorkspace(prev.recentWorkspaces, info.folderPath),
+        canvases: info.canvases,
+        activeCanvasPath: null,
+        activeCanvasName: '',
+        activeCanvasReadOnly: false,
+        canvasBreadcrumbs: [],
+        nodes: [],
+        edges: [],
+        nextCid: 1,
+        past: [],
+        future: [],
+        activeEdgeId: null,
+        recentlyMutatedIds: []
+      }))
       if (info.canvases.length > 0) {
         await get().openCanvas(info.canvases[0].fullPath, { skipSaveCurrent: true })
       } else {
@@ -191,39 +178,24 @@ export function createWorkspaceSlice(
       await get().flushSaveNow()
       try {
         const info = await window.workbench.openWorkspaceFolder(target)
-        set((prev) => {
-          const keptTabs = prev.rightTabs.filter((t) => t.type !== 'file-view')
-          const finalTabs: RightTab[] =
-            keptTabs.length > 0
-              ? keptTabs
-              : [
-                  {
-                    id: makeTabId('newtab'),
-                    type: 'newtab',
-                    title: tIn(get().settings.locale, 'dock.newTabTitle'),
-                    titleKey: 'dock.newTabTitle'
-                  }
-                ]
-          const activeStillExists = finalTabs.some((t) => t.id === prev.activeRightTabId)
-          return {
-            workspaceFolder: info.folderPath,
-            recentWorkspaces: recordRecentWorkspace(prev.recentWorkspaces, info.folderPath),
-            canvases: info.canvases,
-            activeCanvasPath: null,
-            activeCanvasName: '',
-            activeCanvasReadOnly: false,
-            canvasBreadcrumbs: [],
-            nodes: [],
-            edges: [],
-            nextCid: 1,
-            past: [],
-            future: [],
-            activeEdgeId: null,
-            recentlyMutatedIds: [],
-            rightTabs: finalTabs,
-            activeRightTabId: activeStillExists ? prev.activeRightTabId : finalTabs[0].id
-          }
-        })
+        lastDiskNodeIds = new Set()
+        get().closeFileViewTabs()
+        set((prev) => ({
+          workspaceFolder: info.folderPath,
+          recentWorkspaces: recordRecentWorkspace(prev.recentWorkspaces, info.folderPath),
+          canvases: info.canvases,
+          activeCanvasPath: null,
+          activeCanvasName: '',
+          activeCanvasReadOnly: false,
+          canvasBreadcrumbs: [],
+          nodes: [],
+          edges: [],
+          nextCid: 1,
+          past: [],
+          future: [],
+          activeEdgeId: null,
+          recentlyMutatedIds: []
+        }))
         if (info.canvases.length > 0) {
           await get().openCanvas(info.canvases[0].fullPath, { skipSaveCurrent: true })
         } else {
@@ -284,6 +256,7 @@ export function createWorkspaceSlice(
       }
       const doc = await window.workbench.readCanvas(filePath)
       const { nodes, edges, nextCid, readOnly } = rawDocToFlow(doc)
+      lastDiskNodeIds = new Set(nodes.map((n) => n.id))
       const summary = get().canvases.find((c) => samePath(c.fullPath, filePath))
       const fallbackName =
         filePath.split(/[\\/]/).pop()?.replace(/\.canvas$/i, '') ?? tIn(get().settings.locale, 'app.untitledCanvas')
@@ -863,13 +836,17 @@ export function createWorkspaceSlice(
           await get().syncAfterFileSystemMutation(activePath)
           return
         }
-        // Only hot-reload when user has no unsaved local edits in flight;
-        // updating nodes/edges without changing activeCanvasPath preserves viewport zoom & pan.
-        if (get().saveState === 'saved') {
-          try {
-            const doc = await window.workbench.readCanvas(activePath)
-            const { nodes, edges, nextCid, readOnly } = rawDocToFlow(doc)
-            const prevNodes = get().nodes
+        // When clean, hot-reload full disk state while preserving viewport & selection.
+        // When local edits are in-flight (dirty/saving), non-destructively merge any
+        // newly appended external nodes/edges (e.g. CLI `propose` / `card add`) so the
+        // upcoming autosave persists BOTH human edits and AI additions without data loss.
+        try {
+          const doc = await window.workbench.readCanvas(activePath)
+          const { nodes, edges, nextCid, readOnly } = rawDocToFlow(doc)
+          const prevNodes = get().nodes
+          const prevEdges = get().edges
+
+          if (get().saveState === 'saved') {
             const prevById = new Map(prevNodes.map((n) => [n.id, nodeContentFingerprint(n)]))
             const mutatedIds = nodes
               .filter((n) => {
@@ -879,6 +856,7 @@ export function createWorkspaceSlice(
               })
               .map((n) => n.id)
             const selectedIds = new Set(prevNodes.filter((n) => n.selected).map((n) => n.id))
+            lastDiskNodeIds = new Set(nodes.map((n) => n.id))
             set({
               nodes: nodes.map((n) => (selectedIds.has(n.id) ? { ...n, selected: true } : n)),
               edges,
@@ -889,9 +867,36 @@ export function createWorkspaceSlice(
             if (mutatedIds.length === 0) {
               get().showToast(tIn(get().settings.locale, 'workspace.toast.syncedExternal'))
             }
-          } catch {
-            // Ignore transient read failure if external writer is mid-swap
+          } else {
+            const currentNodeIds = new Set(prevNodes.map((n) => n.id))
+            const addedNodes = nodes.filter(
+              (n) => !lastDiskNodeIds.has(n.id) && !currentNodeIds.has(n.id)
+            )
+            const mergedNodeIds = new Set([
+              ...currentNodeIds,
+              ...addedNodes.map((n) => n.id)
+            ])
+            const currentEdgeIds = new Set(prevEdges.map((e) => e.id))
+            const addedEdges = edges.filter(
+              (e) =>
+                !currentEdgeIds.has(e.id) &&
+                mergedNodeIds.has(e.source) &&
+                mergedNodeIds.has(e.target)
+            )
+            if (addedNodes.length > 0 || addedEdges.length > 0) {
+              for (const n of addedNodes) lastDiskNodeIds.add(n.id)
+              const addedCardIds = addedNodes.filter((n) => n.type !== 'group').map((n) => n.id)
+              set((prev) => ({
+                nodes: [...prev.nodes, ...addedNodes],
+                edges: [...prev.edges, ...addedEdges],
+                nextCid: Math.max(prev.nextCid, nextCid),
+                ...(addedCardIds.length > 0 ? { recentlyMutatedIds: addedCardIds } : {})
+              }))
+              saveCtrl.scheduleSave()
+            }
           }
+        } catch {
+          // Ignore transient read failure if external writer is mid-swap
         }
         return
       }
@@ -1117,6 +1122,7 @@ export function createWorkspaceSlice(
       try {
         const doc = flowToRawDoc(s.nodes, s.edges, s.nextCid, { readOnly: s.activeCanvasReadOnly })
         await window.workbench.saveCanvas(s.activeCanvasPath, doc)
+        lastDiskNodeIds = new Set(s.nodes.map((n) => n.id))
         set((prev) => ({
           // Race guard: edits that landed while the IPC write was in flight
           // must keep the canvas dirty instead of marking a stale write saved.

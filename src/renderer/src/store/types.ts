@@ -285,6 +285,7 @@ export interface DockSlice {
   closeOtherRightTabs: (keepTabId: string) => void
   closeAllRightTabs: () => void
   closeFileTabsUnderPath: (targetPath: string) => void
+  closeFileViewTabs: () => void
 }
 
 export type SettingsTabId = 'canvas' | 'terminal' | 'compile' | 'about'

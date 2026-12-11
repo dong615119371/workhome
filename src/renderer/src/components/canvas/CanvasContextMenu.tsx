@@ -55,13 +55,20 @@ interface CanvasContextMenuProps {
   onZoomTo100: () => void
 }
 
-export function CanvasContextMenu({
+export function CanvasContextMenu(props: CanvasContextMenuProps): React.JSX.Element | null {
+  if (!props.target) return null
+  return <CanvasContextMenuContent {...props} target={props.target} />
+}
+
+function CanvasContextMenuContent({
   target,
   onClose,
   onQuickFeed,
   onFitView,
   onZoomTo100
-}: CanvasContextMenuProps): React.JSX.Element | null {
+}: Omit<CanvasContextMenuProps, 'target'> & {
+  target: CanvasContextTarget
+}): React.JSX.Element {
   const { t } = useT()
   const nodes = useWorkbenchStore((s) => s.nodes)
   const edges = useWorkbenchStore((s) => s.edges)
@@ -101,7 +108,6 @@ export function CanvasContextMenu({
 
   // Close context menu on outside click or Esc
   React.useEffect(() => {
-    if (!target) return
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') onClose()
     }
@@ -111,10 +117,9 @@ export function CanvasContextMenu({
       window.removeEventListener('pointerdown', onClose)
       window.removeEventListener('keydown', onKey)
     }
-  }, [onClose, target])
+  }, [onClose])
 
   const menuPosition = React.useMemo(() => {
-    if (!target) return { left: 0, top: 0 }
     const menuW = 236
     const menuH =
       target.type === 'node'
@@ -128,8 +133,6 @@ export function CanvasContextMenu({
     const top = Math.min(target.clientY, window.innerHeight - menuH - 8)
     return { left: Math.max(8, left), top: Math.max(8, top) }
   }, [target])
-
-  if (!target) return null
 
   const targetNode =
     target.type === 'node' ? nodes.find((n) => n.id === target.nodeId) : undefined

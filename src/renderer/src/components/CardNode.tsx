@@ -7,7 +7,7 @@ import {
   useStore,
   type NodeProps
 } from '@xyflow/react'
-import ReactMarkdown from 'react-markdown'
+import { SafeMarkdown } from './ui/SafeMarkdown'
 import {
   ExternalLink,
   FileText,
@@ -812,7 +812,7 @@ export const CardNode = React.memo(function CardNode({
               />
             ) : cardData.body.trim() ? (
               <div className="wb-card-md text-[12.5px] leading-relaxed text-[var(--text-secondary)] select-none">
-                <ReactMarkdown>{cardData.body}</ReactMarkdown>
+                <SafeMarkdown>{cardData.body}</SafeMarkdown>
               </div>
             ) : !linkedExternalFile ? (
               <p className="text-[12px] text-[var(--text-muted)]/50 select-none">

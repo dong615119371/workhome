@@ -35,6 +35,27 @@ export default defineConfig({
         '@shared': resolve('src/shared')
       }
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined
+            if (id.includes('@xterm')) return 'vendor-xterm'
+            if (id.includes('@xyflow')) return 'vendor-xyflow'
+            if (id.includes('react-markdown') || id.includes('remark') || id.includes('micromark') || id.includes('mdast') || id.includes('hast') || id.includes('unified') || id.includes('unist')) {
+              return 'vendor-markdown'
+            }
+            if (id.includes('@radix-ui') || id.includes('lucide-react') || id.includes('cmdk')) {
+              return 'vendor-ui'
+            }
+            if (id.includes('react-dom') || id.includes('/react/') || id.includes('\\react\\') || id.includes('zustand')) {
+              return 'vendor-react'
+            }
+            return undefined
+          }
+        }
+      }
+    },
     plugins: [react(), tailwindcss()]
   }
 })

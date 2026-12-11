@@ -362,8 +362,6 @@ export function App(): React.JSX.Element {
         void flushSaveNow()
         showToast(t('app.toast.canvasSaved'))
       } else if (e.key === 'Enter') {
-        // Never steal Worker B terminal composer Ctrl+Enter
-        if (Boolean(target?.closest('.wb-terminal-composer'))) return
         e.preventDefault()
         void handleQuickFeed()
       } else if (!inEditable && key === 'z' && !e.shiftKey) {

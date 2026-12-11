@@ -2,6 +2,27 @@
 
 All notable changes to **Workhome（工作屋）** are documented in this file.
 
+## [0.4.7] - 2026-12-11
+
+### Security & Data Integrity
+- **Main Window Navigation Lock, CSP & Safe Markdown Links**:
+  - Locked `mainWindow.webContents` with `will-navigate` (allowing only self origin/`file://`) and `setWindowOpenHandler` (`deny`, routing `http(s):` to system browser), added a strict Content-Security-Policy meta tag in `src/renderer/index.html`, and routed all `<ReactMarkdown>` links in `CardNode` and `FileViewerPane` through `SafeMarkdown` (`openExternalUrl`).
+  - Wrapped all 37 main-process IPC handlers in `assertTrustedIpcSender(event)` and added payload/session guards (`16 MB` max for `fs:saveFile`, max `16` concurrent PTY sessions).
+- **Hardened In-App Updater (`updaterService.ts` / `updater.ts`)**:
+  - Pinned release download URLs and redirect hops strictly to `github.com/dong615119371/workhome/releases/download/` and GitHub release CDN hosts, enforced a `300 MB` streaming size cap, added SHA-256 digest verification when reported by GitHub Releases, added Zip Slip path traversal validation prior to `Expand-Archive`, and guarded `app.quit()` on confirmed helper spawn.
+- **Hardened Local Preview Server (`localPreviewServer.ts`)**:
+  - Added per-session random 32-hex token URL prefix, strict `Host` header check, `assertInsideWorkspace` realpath/symlink guard, dotfile/internal-directory blocking (`.env`, `.git`, `.workbench`), and an explicit static preview extension allowlist (covered by `tests/localPreviewServer.test.ts`).
+- **GUI / CLI Concurrent Write Protection**:
+  - Made `withFileLockSync` process-reentrant and wrapped `saveCanvasFile` so GUI saves and CLI writes never race on disk.
+  - Upgraded `handleExternalFsChange` to non-destructively merge newly appended external CLI nodes/edges even when local edits are in-flight during the autosave debounce window.
+
+### Architecture, Refactoring & Performance
+- **Modularized Oversized Core Files (Zero Behavior Change)**:
+  - Split `src/shared/compiler.ts` (1,689 lines) into a strict zero-cycle DAG under `src/shared/compiler/{types,normalize,topology,renderMarkdown,diff}.ts`.
+  - Split `src/cli/commands.ts` (1,339 -> 137 lines) into `src/cli/context.ts` and `src/cli/handlers/{workspace,canvas,card,edge}.ts`, and aligned `src/cli/docs.ts` (`workhome helper`, `--version`, `canvas inspect`, complete `schema`).
+  - Split `src/main/fs/canvasFiles.ts` (1,132 lines) into `canvasFiles.ts`, `canvasCompileOutput.ts`, and `canvasQuery.ts`.
+  - Cleaned `workspaceSlice` / `dockSlice` boundary (`closeFileViewTabs`), guarded `CanvasContextMenu` so zero store subscriptions mount when closed, removed dead composer/Sheet code, split renderer vendor chunks in `electron.vite.config.ts` (`vendor-xyflow`, `vendor-xterm`, `vendor-markdown`, `vendor-ui`, `vendor-react`), and synchronized `AGENTS.md`.
+
 ## [0.4.6] - 2026-12-11
 
 ### Highlights

@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   buildUpdateCheckFromRelease,
   compareSemver,
+  extractAssetSha256,
   formatBytes,
   isNewerVersion,
+  isTrustedReleaseAssetUrl,
   parseGithubExpandedAssetsHtml,
   parseGithubRepoSlug,
   parseGithubWebLatestJson,
@@ -238,6 +240,78 @@ describe('shared/updater', () => {
     const picked = selectReleaseAsset(assets, 'win32', 'x64')
     expect(picked?.name).toBe('Workhome-0.5.0-win-x64-portable.zip')
     expect(picked?.size).toBe(137 * 1024 * 1024)
+  })
+
+  it('validates trusted release asset URLs and rejects untrusted hosts, wrong repos, http, and credentials', () => {
+    const slug = 'dong615119371/workhome'
+    expect(
+      isTrustedReleaseAssetUrl(
+        'https://github.com/dong615119371/workhome/releases/download/v0.5.0/Workhome.zip',
+        slug
+      )
+    ).toBe(true)
+    expect(
+      isTrustedReleaseAssetUrl(
+        'https://GitHub.com/DONG615119371/Workhome/releases/download/v0.5.0/Workhome.zip',
+        slug
+      )
+    ).toBe(true)
+    expect(
+      isTrustedReleaseAssetUrl(
+        'https://objects.githubusercontent.com/github-production-release-asset-2e65be/12345',
+        slug
+      )
+    ).toBe(true)
+    expect(
+      isTrustedReleaseAssetUrl(
+        'https://release-assets.githubusercontent.com/github-production-release-asset/12345',
+        slug
+      )
+    ).toBe(true)
+
+    // Rejects wrong repo, non-release github paths, evil hosts, http, and embedded credentials
+    expect(
+      isTrustedReleaseAssetUrl(
+        'https://github.com/evil/repo/releases/download/v0.5.0/Workhome.zip',
+        slug
+      )
+    ).toBe(false)
+    expect(
+      isTrustedReleaseAssetUrl(
+        'https://github.com/dong615119371/workhome/raw/main/Workhome.zip',
+        slug
+      )
+    ).toBe(false)
+    expect(
+      isTrustedReleaseAssetUrl('https://evil.example.com/Workhome.zip', slug)
+    ).toBe(false)
+    expect(
+      isTrustedReleaseAssetUrl(
+        'http://github.com/dong615119371/workhome/releases/download/v0.5.0/Workhome.zip',
+        slug
+      )
+    ).toBe(false)
+    expect(
+      isTrustedReleaseAssetUrl(
+        'https://user:pass@github.com/dong615119371/workhome/releases/download/v0.5.0/Workhome.zip',
+        slug
+      )
+    ).toBe(false)
+    expect(
+      isTrustedReleaseAssetUrl(
+        'https://user@objects.githubusercontent.com/asset.zip',
+        slug
+      )
+    ).toBe(false)
+    expect(isTrustedReleaseAssetUrl('not-a-url', slug)).toBe(false)
+  })
+
+  it('extracts valid sha256 digests and ignores malformed ones', () => {
+    const hex = 'A'.repeat(64)
+    expect(extractAssetSha256({ digest: `sha256:${hex}` })).toBe('a'.repeat(64))
+    expect(extractAssetSha256({ digest: 'sha256:short' })).toBeNull()
+    expect(extractAssetSha256({ digest: 'md5:d41d8cd98f00b204e9800998ecf8427e' })).toBeNull()
+    expect(extractAssetSha256({})).toBeNull()
   })
 })
 

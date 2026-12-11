@@ -1,5 +1,5 @@
 import * as React from 'react'
-import ReactMarkdown from 'react-markdown'
+import { SafeMarkdown } from '../ui/SafeMarkdown'
 import { Code2, Copy, Eye, Pencil, PlusSquare, RefreshCw, Save } from 'lucide-react'
 import type { WorkspaceFileContent } from '@shared/types'
 import { useWorkbenchStore } from '@/store/workbenchStore'
@@ -236,7 +236,7 @@ export function FileViewerPane({
             </div>
           ) : fileData.kind === 'markdown' && !rawMode ? (
             <article className="wb-doc-md text-[13px] leading-relaxed text-[var(--text-primary)]">
-              <ReactMarkdown>{fileData.content ?? ''}</ReactMarkdown>
+              <SafeMarkdown>{fileData.content ?? ''}</SafeMarkdown>
               {fileData.truncated && (
                 <p className="mt-4 text-[11px] text-[var(--text-muted)]">
                   {t('viewer.truncatedNote')}

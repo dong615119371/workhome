@@ -354,5 +354,29 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
         activeRightTabId: activeOk ? s.activeRightTabId : remaining[0].id
       }
     })
+  },
+
+  closeFileViewTabs: () => {
+    set((s) => {
+      const remaining = s.rightTabs.filter((t) => t.type !== 'file-view')
+      if (remaining.length === s.rightTabs.length) return {}
+      if (remaining.length === 0) {
+        const fallback: RightTab = {
+          id: makeTabId('newtab'),
+          type: 'newtab',
+          title: tIn(get().settings.locale, 'dock.newTabTitle'),
+          titleKey: 'dock.newTabTitle'
+        }
+        return {
+          rightTabs: [fallback],
+          activeRightTabId: fallback.id
+        }
+      }
+      const activeOk = remaining.some((t) => t.id === s.activeRightTabId)
+      return {
+        rightTabs: remaining,
+        activeRightTabId: activeOk ? s.activeRightTabId : remaining[0].id
+      }
+    })
   }
 })

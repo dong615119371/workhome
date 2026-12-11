@@ -2,28 +2,35 @@ export {
   assertInsideWorkspace,
   atomicWriteFileSync,
   sanitizeCanvasBaseName,
-  sanitizeEntryName
+  sanitizeEntryName,
+  withFileLockSync
 } from './pathGuard'
 export { createEmptyCanvasDoc, createStarterCanvasDoc } from './starterCanvas'
 export {
-  cleanupCompiledMarkdownForCanvas,
   createCanvasInWorkspace,
   duplicateCanvasFile,
   ensureWorkspaceReady,
-  getCompiledMarkdownPath,
   getWorkspaceCanvasesDir,
-  listCompiledSnapshots,
   listWorkspaceCanvases,
-  loadSubCanvasBundle,
   migrateRootCanvasesToWorkbench,
   readCanvasFile,
   renameCanvasFile,
-  saveCanvasFile,
-  searchWorkspaceCards,
+  saveCanvasFile
+} from './canvasFiles'
+export {
+  cleanupCompiledMarkdownForCanvas,
+  getCompiledMarkdownPath,
+  listCompiledSnapshots,
   syncLiveCompiledMarkdown,
   writeCompiledMarkdown,
   type CompiledMarkdownVariant
-} from './canvasFiles'
+} from './canvasCompileOutput'
+export {
+  buildSearchSnippet,
+  loadSubCanvasBundle,
+  resolveLinkedCanvasTarget,
+  searchWorkspaceCards
+} from './canvasQuery'
 export {
   createWorkspaceFile,
   createWorkspaceFolder,

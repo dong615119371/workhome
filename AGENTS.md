@@ -15,13 +15,13 @@
 
 - `src/shared/` — pure TypeScript (no DOM, Electron, or `fs`):
   - `types.ts` — JSON Canvas (`CanvasDoc`), CID helpers (`[A-Z](0..999)`), and settings types/defaults (feed templates live in `src/shared/i18n/index.ts`)
-  - `compiler.ts` — adaptive Markdown compiler (pure trees -> indented outline; DAG/cycles -> Mermaid `flowchart LR` + Kahn layers + neighborhood); keeps subject-title -> body continuity, appends `[editable]`, `[Group: <label>]`, and sanitized `[Sub-canvas: <file>]` / `(read-only)` metadata without breaking non-group snapshots, groups unconnected cards under `### Group: <label>`, keeps the skeleton strictly English, and supports recursive sub-canvas expansion, selection-scoped (`selectedNodeIds`), and diff (`compileCanvasDiffToMarkdown`, id-first/cid-fallback) compilation
+  - `compiler.ts` & `compiler/` (`types.ts`, `normalize.ts`, `topology.ts`, `renderMarkdown.ts`, `diff.ts`) — modular adaptive Markdown compiler (pure trees -> indented outline; DAG/cycles -> Mermaid `flowchart LR` + Kahn layers + neighborhood); keeps subject-title -> body continuity, appends `[editable]`, `[Group: <label>]`, and sanitized `[Sub-canvas: <file>]` / `(read-only)` metadata without breaking non-group snapshots, groups unconnected cards under `### Group: <label>`, keeps the skeleton strictly English, and supports recursive sub-canvas expansion, selection-scoped (`selectedNodeIds`), and diff (`compileCanvasDiffToMarkdown`, id-first/cid-fallback) compilation
   - `edgeRouter.ts` — pure edge router (port locking, port spreading, parallel separation, obstacle bypass)
   - `alignmentGuides.ts` — smart guide snapping with hysteresis detachment protection & snap-on-drop grid helpers
   - `canvasLayout.ts` — pure layered DAG/grid auto-layout, card size estimation, bounds, port inference, and visible-strip FitView math
   - `canvasArrange.ts` — pure selection arrangement helpers (`alignNodes`, `distributeNodes`, `tidyNodes`)
   - `canvasMutation.ts` — non-destructive append-only canvas mutation engine, read-only canvas guards, and whitelisted `editAuthorizedCardInDoc` (`aiEditable && !locked && !readOnly`)
-  - `updater.ts` — pure semver comparison, GitHub repo slug parsing, GitHub web release JSON / `expanded_assets` HTML parsers, and release asset selection
+  - `updater.ts` — pure semver comparison, GitHub repo slug parsing, trusted release asset URL pinning (`isTrustedReleaseAssetUrl`), SHA-256 digest extraction (`extractAssetSha256`), GitHub web release JSON / `expanded_assets` HTML parsers, and release asset selection
   - `terminalThemes.ts` — pure xterm terminal color scheme presets (`campbell`, `one-dark`, `tokyo-night`, `solarized-dark`, `paper-light`) with swatch metadata and safe fallback
   - `i18n/` — pure zero-dependency UI localization core:
     - `zh-CN.ts` — authoritative flat Simplified Chinese dictionary (`MessageKey` source of truth)
@@ -29,26 +29,30 @@
     - `index.ts` — `resolveLocale`, `translate` (`{param}` interpolation), `getLocalizedInjectionTemplates`
 - `src/cli/` — standalone AI Agent CLI (`workhome`, bundled to `out/main/cli.js`):
   - `index.ts` — Node CLI entrypoint (piped stdin + exit code wiring)
-  - `commands.ts` — pure testable `runCli()` dispatcher (`guide`/`helper`/`status`/`files`/`canvas list|read|compile|links|create|duplicate|propose`/`card get|add|edit`/`edge add` + destructive verb guard + `readOnly`/`aiEditable`/`locked` enforcement)
+  - `commands.ts` — thin top-level `runCli()` dispatcher + destructive verb guard
+  - `context.ts` — shared workspace/canvas/card resolution, flag parsers, `CliPermissionError`, `assertWritableCanvas`, and output formatters
+  - `handlers/` — `workspace.ts` (`guide`/`helper`/`status`/`files`), `canvas.ts` (`list|links|read|inspect|compile|create|duplicate|propose`), `card.ts` (`list|get|add|edit`), `edge.ts` (`list|add`)
   - `argParser.ts` — zero-dependency argv parser
-  - `docs.ts` — `--help`, `guide` one-shot Agent manual & machine-readable `schema` payload
+  - `docs.ts` — `--help`, `guide` / `helper` one-shot Agent manual & machine-readable `schema` payload
 - `src/main/` — Electron main process:
   - `index.ts` — window creation, `<webview>` hardening, IPC handler wiring, workspace watcher lifecycle
   - `cliShim.ts` — generates session-scoped `<userData>/cli-bin/workhome(.cmd)` & `WorkHomeHelper(.cmd)` wrappers (`ELECTRON_RUN_AS_NODE=1`)
   - `fs/` — workspace filesystem services:
-    - `pathGuard.ts` — `assertInsideWorkspace` (lexical + realpath/symlink/junction escape guard), `atomicWriteFileSync` (with `.tmp` cleanup), `withFileLockSync` (atomic lockfile with ownership token & stale reclaim), filename sanitizers
+    - `pathGuard.ts` — `assertInsideWorkspace` (lexical + realpath/symlink/junction escape guard), `atomicWriteFileSync` (with `.tmp` cleanup), process-reentrant `withFileLockSync` (atomic lockfile with ownership token & stale reclaim), filename sanitizers
     - `starterCanvas.ts` — starter & empty `CanvasDoc` builders
-    - `canvasFiles.ts` — `.workbench/canvases/` `.canvas` CRUD & root-canvas auto-migration, `searchWorkspaceCards`, duplicate/rename with sub-canvas link sync, live continuous `.workbench/out/<canvas>.md` compilation with parent-canvas cascade & delete/rename cleanup, variant-split diff/selected outputs (`.diff.md` / `.selected.md`), `latest.md` mirror & snapshot rotation
+    - `canvasFiles.ts` — `.workbench/canvases/` `.canvas` CRUD (file-locked `saveCanvasFile`), root-canvas auto-migration, duplicate/rename with sub-canvas link sync (also re-exports compile/query helpers for compatibility)
+    - `canvasCompileOutput.ts` — live continuous `.workbench/out/<canvas>.md` compilation with parent-canvas cascade & delete/rename cleanup, variant-split diff/selected outputs (`.diff.md` / `.selected.md`), `latest.md` mirror & snapshot rotation
+    - `canvasQuery.ts` — `resolveLinkedCanvasTarget`, `loadSubCanvasBundle`, and `searchWorkspaceCards`
     - `workspaceFiles.ts` — workspace directory listing, bounded BFS search, text/image/binary read, `savePastedImageToAssets` (`.workbench/assets/`), & file CRUD
     - `gitService.ts` — `git status` summary & per-file/untracked diff
     - `sessionState.ts` — `.workbench/state.json` live active-canvas state for CLI discovery
     - `workspaceWatcher.ts` — debounced `.canvas` `fs.watch` with self-write suppression
     - `index.ts` — barrel re-export
   - `ptyManager.ts` — `node-pty` ConPTY sessions & Windows process-tree cleanup
-  - `localPreviewServer.ts` — `127.0.0.1` workspace static preview HTTP server
-  - `updaterService.ts` — GitHub Releases check, streaming download, and packaged Windows portable `.zip` self-update helper
+  - `localPreviewServer.ts` — `127.0.0.1` workspace static preview HTTP server (per-session random token, Host check, `assertInsideWorkspace` realpath guard, dotfile block & safe extension allowlist)
+  - `updaterService.ts` — GitHub Releases check, host-pinned streaming download with SHA-256 verification & 300 MB cap, Zip Slip guard, and packaged Windows portable `.zip` self-update helper
 - `src/preload/index.ts` — `contextBridge` API exposed at `window.workbench`
-- `src/renderer/src/`:
+- `src/renderer/` — renderer shell (`index.html` with strict CSP, `public/icon.svg`, `src/main.tsx`, `src/index.css`, `src/env.d.ts`):
   - `App.tsx` — dual-layer shell (Layer 0 full-bleed canvas + Layer 1 floating sidebar/dock with 100% maximize & left/right swap), global shortcuts, quick-feed orchestration
   - `store/`:
     - `workbenchStore.ts` — Zustand store combiner & public type/codec re-exports
@@ -63,11 +67,14 @@
     - `CanvasView.tsx` — ReactFlow host, smart-guide drag interception, focus/fitView effects, clickable sub-canvas breadcrumb pill, read-only status cue, and external AI update locate pill
     - `canvas/` — `CanvasContextMenu.tsx`, `CanvasFloatingToolbar.tsx`, `CanvasEdgeMarkers.tsx`, `CanvasAlignmentGuides.tsx`, `SubCanvasDialog.tsx`, `useCanvasShortcuts.ts` (including clipboard screenshot `Ctrl+V` image paste)
     - `CardNode.tsx`, `GroupNode.tsx`, `SemanticEdge.tsx` — custom card, visual group frame (`type: 'group'`), and routed edge components; cards support `linkedCanvasFile` sub-canvas portals, linked document/image previews, `aiEditable`/`locked` badges, and AI external update highlight
-    - `WorkspaceSidebar.tsx`, `TerminalPane.tsx`, `SettingsDialog.tsx`, `CommandPalette.tsx` (recent workspaces dropdown, direct xterm.js `Ctrl+F` buffer search, cross-canvas card search & jump)
-    - `ui/primitives.tsx` — shared `Button` / `Tooltip` / `Toggle` primitives
+    - `WorkspaceSidebar.tsx` — folder-style canvas tree, inline sub-canvas creation, read-only toggle, & recent workspaces switcher
+    - `TerminalPane.tsx` — xterm.js + WebGL lifecycle, direct IME guard, & `Ctrl+F` buffer search bar
+    - `SettingsDialog.tsx` — 4-tab settings modal (lazy-loaded on open)
+    - `CommandPalette.tsx` — `Ctrl+K` quick actions, current-canvas jump, & cross-workspace card search
+    - `ui/primitives.tsx`, `ui/SafeMarkdown.tsx` — shared `Button` / `Tooltip` primitives and external-link-safe `<ReactMarkdown>` wrapper
     - `right-dock/` — `RightDock.tsx` (lazy-loads `FileViewerPane`, `BrowserPane`, `CompilePreviewPane`, `GitReviewPane`), `FileExplorerPane.tsx`, `FileViewerPane.tsx`, `BrowserPane.tsx`, `CompilePreviewPane.tsx`, `GitReviewPane.tsx`, `NewTabLauncher.tsx`
   - `lib/ime.ts` — CJK IME composition guard
-  - `lib/storage.ts` — canonical 3-tier persistence key registry (`STORAGE_KEYS.global` in `localStorage` incl. `recentWorkspaces`, workspace FS in `src/main/fs`, `STORAGE_KEYS.session` in `sessionStorage`) & safe non-throwing helpers
+  - `lib/storage.ts` — canonical 2-tier persistence key registry (`STORAGE_KEYS.global` in `localStorage` incl. `recentWorkspaces`, workspace FS in `src/main/fs`) & safe non-throwing helpers
   - `lib/canvasSelection.ts` — multi-card + internal-edge clipboard and sub-canvas extraction helpers
   - `lib/canvasTree.ts` — sidebar parent/sub-canvas folder tree builder with cycle guard
   - `lib/utils.ts` — `cn()` class-name merge helper
@@ -78,7 +85,7 @@
   - `lib/terminalSearch.ts` — pure zero-dependency xterm buffer search & match navigation helpers
   - `lib/terminalTabTitle.ts` — terminal tab duplicate indexing & first-command auto-naming helpers
 - `scripts/visual-audit*.{mjs,cjs}` — zero-dependency headless Electron (`show: false`) visual QA screenshot runner outputting PNGs into `misc/visual-audit/`
-- `tests/` — Vitest suites: `alignmentGuides`, `canvasArrange`, `canvasCodec`, `canvasMutation`, `canvasSelection`, `canvasTree`, `cli`, `compileFeed`, `compiler`, `edgeRouter`, `i18n`, `storage`, `terminalFocus`, `terminalImeGuard`, `terminalSearch`, `terminalTabTitle`, `terminalThemes`, `updater`, `workspaceFs`
+- `tests/` — Vitest suites: `alignmentGuides`, `canvasArrange`, `canvasCodec`, `canvasMutation`, `canvasSelection`, `canvasTree`, `cli`, `compileFeed`, `compiler`, `edgeRouter`, `i18n`, `localPreviewServer`, `storage`, `terminalFocus`, `terminalImeGuard`, `terminalSearch`, `terminalTabTitle`, `terminalThemes`, `updater`, `workspaceFs`
 - `build/portable/` & `electron-builder.yml` — Windows x64 portable `.zip` packaging config, root `workhome.cmd` / `WorkHomeHelper.cmd` wrappers, and portable quickstart (`使用说明.txt`)
 - `README.md`, `README.en.md`, `docs/assets/`, `LICENSE`, `NOTICE`, `CHANGELOG.md` — bilingual project documentation, adaptive dark/light README screenshots & demo GIF, Apache-2.0 license & attribution notice, and release changelog
 
@@ -112,7 +119,7 @@
 4. **Delete via Recycle Bin only**: delete user files and canvases through IPC `fs:trashPath` (`shell.trashItem`). When deleting the active canvas, call `cancelPendingSave()` and set `activeCanvasPath: null` before trashing so debounced autosave cannot write the file back.
 5. **Write atomically**: persist `.canvas`, compiled Markdown, and edited workspace files via `atomicWriteFileSync()` (temp file + `fs.renameSync`).
 6. **Guard CJK IME input**: check `isImeEvent(e, composingRef.current)` (`src/renderer/src/lib/ime.ts`) on `Enter` / `Escape` handlers inside card/edge/dialog text inputs.
-7. **Keep window & `<webview>` hardened**: preserve `nodeIntegration: false`, `contextIsolation: true`, `sandbox: true` on both the main window and embedded `<webview>` tags, plus `http(s)`-only URL checks in `src/main/index.ts`.
+7. **Keep window, IPC & `<webview>` hardened**: preserve `nodeIntegration: false`, `contextIsolation: true`, `sandbox: true` on both the main window and embedded `<webview>` tags, main-window `will-navigate`/`setWindowOpenHandler` lock + strict CSP + `SafeMarkdown` external-link handling, `assertTrustedIpcSender` on all IPC channels, and `http(s)`-only URL checks in `src/main/index.ts`.
 8. **Keep CLI non-destructive by default with explicit whitelist**: `src/cli/*` and `src/shared/canvasMutation.ts` default to creating canvases or appending new cards/edges; in-place editing is allowed ONLY via `workhome card edit <cid>` on cards explicitly marked `aiEditable === true` and not `locked`, while `readOnly` canvases block ALL CLI write commands (exit code `2`). Never delete or rename canvases/cards/edges via CLI.
 9. **Scope boundaries**: keep `src/shared/*` zero-dependency; leave gitignored `misc/` untouched unless explicitly asked.
 

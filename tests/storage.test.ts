@@ -5,13 +5,10 @@ import {
   readLocalJson,
   readLocalNumber,
   readLocalString,
-  readSessionJson,
-  removeSessionKey,
   writeLocalBool,
   writeLocalJson,
   writeLocalNumber,
   writeLocalString,
-  writeSessionJson,
   type StorageLike
 } from '../src/renderer/src/lib/storage'
 
@@ -63,10 +60,6 @@ describe('STORAGE_KEYS registry', () => {
       sidebarWidth: 'wb-sidebar-width-px',
       rightDockWidth: 'wb-terminal-width-px',
       recentWorkspaces: 'wb-recent-workspaces-v1'
-    })
-    expect(STORAGE_KEYS.session).toEqual({
-      terminalDrafts: 'wb-terminal-drafts-v1',
-      terminalComposerLayouts: 'wb-terminal-composer-layouts-v1'
     })
   })
 })
@@ -149,9 +142,6 @@ describe('local storage helpers (tier 1)', () => {
     expect(readLocalString('k', null)).toBeNull()
     expect(writeLocalString('k', 'v', null)).toBe(false)
     expect(readLocalNumber('k', 5, 0, 10, null)).toBe(5)
-    expect(readSessionJson('k', null)).toBeNull()
-    expect(writeSessionJson('k', { a: 1 }, null)).toBe(false)
-    expect(removeSessionKey('k', null)).toBe(false)
   })
 
   it('defaults to the ambient localStorage when no override is given', () => {
@@ -161,34 +151,5 @@ describe('local storage helpers (tier 1)', () => {
     expect(writeLocalString(STORAGE_KEYS.global.theme, 'light')).toBe(true)
     expect(ambient.getItem(STORAGE_KEYS.global.theme)).toBe('light')
     expect(readLocalString(STORAGE_KEYS.global.theme)).toBe('light')
-  })
-})
-
-describe('session storage helpers (tier 3)', () => {
-  it('round-trips JSON and removes keys', () => {
-    const storage = createFakeStorage()
-    const layouts = { 'tab-1': { expanded: true } }
-
-    expect(writeSessionJson(STORAGE_KEYS.session.terminalComposerLayouts, layouts, storage)).toBe(
-      true
-    )
-    expect(
-      readSessionJson<typeof layouts>(STORAGE_KEYS.session.terminalComposerLayouts, storage)
-    ).toEqual(layouts)
-
-    expect(removeSessionKey(STORAGE_KEYS.session.terminalComposerLayouts, storage)).toBe(true)
-    expect(
-      readSessionJson(STORAGE_KEYS.session.terminalComposerLayouts, storage)
-    ).toBeNull()
-  })
-
-  it('defaults to the ambient sessionStorage when no override is given', () => {
-    const ambient = createFakeStorage()
-    vi.stubGlobal('sessionStorage', ambient)
-
-    expect(writeSessionJson(STORAGE_KEYS.session.terminalDrafts, { 'tab-1': 'draft' })).toBe(true)
-    expect(readSessionJson(STORAGE_KEYS.session.terminalDrafts)).toEqual({ 'tab-1': 'draft' })
-    expect(removeSessionKey(STORAGE_KEYS.session.terminalDrafts)).toBe(true)
-    expect(ambient.entries.size).toBe(0)
   })
 })

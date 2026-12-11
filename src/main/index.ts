@@ -142,6 +142,40 @@ function sanitizeBrowserUserAgent(rawUa: string): string {
     .trim()
 }
 
+function isTrustedMainWindowUrl(rawUrl: string): boolean {
+  const url = rawUrl.trim()
+  if (!url) return false
+  if (process.env.ELECTRON_RENDERER_URL) {
+    try {
+      const devOrigin = new URL(process.env.ELECTRON_RENDERER_URL).origin
+      return new URL(url).origin === devOrigin
+    } catch {
+      return false
+    }
+  }
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'file:') return false
+    const rendererDir = path.resolve(__dirname, '../renderer').toLowerCase()
+    const targetPath = path.resolve(decodeURIComponent(parsed.pathname.replace(/^\/([a-zA-Z]:)/, '$1'))).toLowerCase()
+    return targetPath === rendererDir || targetPath.startsWith(`${rendererDir}${path.sep}`)
+  } catch {
+    return false
+  }
+}
+
+function assertTrustedIpcSender(event: Electron.IpcMainInvokeEvent): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    throw new Error('Main window is unavailable')
+  }
+  if (event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
+    throw new Error('Unauthorized IPC sender')
+  }
+}
+
+const MAX_SAVE_FILE_CHARS = 16 * 1024 * 1024
+const MAX_ACTIVE_PTY_SESSIONS = 16
+
 function createWindow(): void {
   const iconPath = resolveAppIconPath()
   mainWindow = new BrowserWindow({
@@ -163,6 +197,23 @@ function createWindow(): void {
   })
 
   Menu.setApplicationMenu(null)
+
+  // Never let the privileged main window navigate to remote URLs or open popups
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!isTrustedMainWindowUrl(url)) {
+      event.preventDefault()
+      if (url.startsWith('http://') || url.startsWith('https://')) {
+        void shell.openExternal(url)
+      }
+    }
+  })
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      void shell.openExternal(url)
+    }
+    return { action: 'deny' }
+  })
 
   // Harden embedded <webview> tags for the built-in browser tab
   mainWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
@@ -227,6 +278,18 @@ function registerIpc(): void {
     }
   })
 
+  const activePtyIds = new Set<string>()
+  const handleMainIpc = (
+    channel: string,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    handler: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown
+  ): void => {
+    handleMainIpc(channel, (event, ...args) => {
+      assertTrustedIpcSender(event)
+      return handler(event, ...args)
+    })
+  }
+
   ptyManager = new PtyManager(
     (sessionId, data) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
@@ -234,6 +297,7 @@ function registerIpc(): void {
       }
     },
     (sessionId, exitCode, signal) => {
+      activePtyIds.delete(sessionId)
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('pty:exit', { sessionId, exitCode, signal })
       }
@@ -251,7 +315,7 @@ function registerIpc(): void {
     }
   )
 
-  ipcMain.handle('workspace:initDefault', () => {
+  handleMainIpc('workspace:initDefault', () => {
     const folder = getDefaultWorkspaceFolder()
     activeWorkspaceFolder = folder
     const info = ensureWorkspaceReady(folder, true)
@@ -260,7 +324,7 @@ function registerIpc(): void {
     return info
   })
 
-  ipcMain.handle('workspace:selectFolder', async () => {
+  handleMainIpc('workspace:selectFolder', async () => {
     if (!mainWindow) return null
     const res = await dialog.showOpenDialog(mainWindow, {
       title: '选择画布工作区目录',
@@ -275,7 +339,7 @@ function registerIpc(): void {
     return info
   })
 
-  ipcMain.handle('workspace:openFolder', (_e, folderPath: string) => {
+  handleMainIpc('workspace:openFolder', (_e, folderPath: string) => {
     if (typeof folderPath !== 'string' || !folderPath.trim()) {
       throw new Error('工作区目录无效')
     }
@@ -293,25 +357,25 @@ function registerIpc(): void {
     return info
   })
 
-  ipcMain.handle('workspace:setActiveCanvas', (_e, filePath: string | null, canvasName: string) => {
+  handleMainIpc('workspace:setActiveCanvas', (_e, filePath: string | null, canvasName: string) => {
     const folder = requireActiveWorkspace()
     const safePath = filePath ? assertInsideWorkspace(folder, filePath) : null
     writeWorkspaceSessionState(folder, safePath, canvasName)
   })
 
-  ipcMain.handle('workspace:listCanvases', () => {
+  handleMainIpc('workspace:listCanvases', () => {
     return listWorkspaceCanvases(requireActiveWorkspace())
   })
 
-  ipcMain.handle('workspace:readCanvas', (_e, filePath: string) => {
+  handleMainIpc('workspace:readCanvas', (_e, filePath: string) => {
     return readCanvasFile(filePath, requireActiveWorkspace())
   })
 
-  ipcMain.handle('workspace:loadSubCanvasBundle', (_e, filePath: string, rootDoc: CanvasDoc) => {
+  handleMainIpc('workspace:loadSubCanvasBundle', (_e, filePath: string, rootDoc: CanvasDoc) => {
     return loadSubCanvasBundle(requireActiveWorkspace(), filePath, rootDoc)
   })
 
-  ipcMain.handle('workspace:saveCanvas', (_e, filePath: string, doc: CanvasDoc) => {
+  handleMainIpc('workspace:saveCanvas', (_e, filePath: string, doc: CanvasDoc) => {
     const folder = requireActiveWorkspace()
     const safePath = assertInsideWorkspace(folder, filePath)
     workspaceWatcher?.markInternalWrite(safePath)
@@ -319,13 +383,13 @@ function registerIpc(): void {
     return { ok: true }
   })
 
-  ipcMain.handle('workspace:createCanvas', (_e, _folderPath: string, name: string) => {
+  handleMainIpc('workspace:createCanvas', (_e, _folderPath: string, name: string) => {
     const res = createCanvasInWorkspace(requireActiveWorkspace(), name)
     workspaceWatcher?.markInternalWrite(res.summary.fullPath)
     return res
   })
 
-  ipcMain.handle('workspace:renameCanvas', (_e, oldPath: string, newName: string) => {
+  handleMainIpc('workspace:renameCanvas', (_e, oldPath: string, newName: string) => {
     const folder = requireActiveWorkspace()
     workspaceWatcher?.markInternalWrite(oldPath)
     const updated = renameCanvasFile(oldPath, newName, folder, (modifiedPath) => {
@@ -335,13 +399,13 @@ function registerIpc(): void {
     return updated
   })
 
-  ipcMain.handle('workspace:duplicateCanvas', (_e, filePath: string) => {
+  handleMainIpc('workspace:duplicateCanvas', (_e, filePath: string) => {
     const res = duplicateCanvasFile(filePath, requireActiveWorkspace())
     workspaceWatcher?.markInternalWrite(res.summary.fullPath)
     return res
   })
 
-  ipcMain.handle('fs:trashPath', async (_e, targetPath: string) => {
+  handleMainIpc('fs:trashPath', async (_e, targetPath: string) => {
     const folder = requireActiveWorkspace()
     const safe = assertInsideWorkspace(folder, targetPath)
     if (path.resolve(safe).toLowerCase() === path.resolve(folder).toLowerCase()) {
@@ -360,15 +424,15 @@ function registerIpc(): void {
     return { ok: true }
   })
 
-  ipcMain.handle('fs:createFile', (_e, parentDir: string | undefined, name: string) => {
+  handleMainIpc('fs:createFile', (_e, parentDir: string | undefined, name: string) => {
     return createWorkspaceFile(requireActiveWorkspace(), parentDir, name)
   })
 
-  ipcMain.handle('fs:createFolder', (_e, parentDir: string | undefined, name: string) => {
+  handleMainIpc('fs:createFolder', (_e, parentDir: string | undefined, name: string) => {
     return createWorkspaceFolder(requireActiveWorkspace(), parentDir, name)
   })
 
-  ipcMain.handle('fs:renameEntry', (_e, oldPath: string, newName: string) => {
+  handleMainIpc('fs:renameEntry', (_e, oldPath: string, newName: string) => {
     const folder = requireActiveWorkspace()
     if (
       oldPath.toLowerCase().endsWith('.canvas') &&
@@ -394,12 +458,16 @@ function registerIpc(): void {
     return renameWorkspaceEntry(folder, oldPath, newName)
   })
 
-  ipcMain.handle('fs:saveFile', (_e, targetPath: string, content: string) => {
+  handleMainIpc('fs:saveFile', (_e, targetPath: string, content: string) => {
+    if (typeof content !== 'string') throw new Error('Invalid file content')
+    if (content.length > MAX_SAVE_FILE_CHARS) {
+      throw new Error('File content exceeds 16 MB save limit')
+    }
     saveWorkspaceTextFile(requireActiveWorkspace(), targetPath, content)
     return { ok: true }
   })
 
-  ipcMain.handle(
+  handleMainIpc(
     'workspace:writeCompiledMarkdown',
     (
       _e,
@@ -412,28 +480,28 @@ function registerIpc(): void {
     }
   )
 
-  ipcMain.handle(
+  handleMainIpc(
     'fs:listDir',
     (_e, _workspaceFolder: string, targetDir?: string, showHidden?: boolean) => {
       return listWorkspaceDir(requireActiveWorkspace(), targetDir, showHidden ?? true)
     }
   )
 
-  ipcMain.handle(
+  handleMainIpc(
     'fs:searchFiles',
     (_e, _workspaceFolder: string, query: string, limit?: number) => {
       return searchWorkspaceFiles(requireActiveWorkspace(), query, limit)
     }
   )
 
-  ipcMain.handle(
+  handleMainIpc(
     'fs:readFile',
     (_e, _workspaceFolder: string, targetPath: string, forceText?: boolean) => {
       return readWorkspaceFile(requireActiveWorkspace(), targetPath, forceText ?? false)
     }
   )
 
-  ipcMain.handle('dialog:pickCanvasFiles', async () => {
+  handleMainIpc('dialog:pickCanvasFiles', async () => {
     if (!mainWindow) return [] as ExternalFilePickResult[]
     const res = await dialog.showOpenDialog(mainWindow, {
       title: '选择文档或图片文件',
@@ -448,36 +516,36 @@ function registerIpc(): void {
     }))
   })
 
-  ipcMain.handle('fs:readImagePreview', (_e, targetPath: string) => {
+  handleMainIpc('fs:readImagePreview', (_e, targetPath: string) => {
     return readExternalImageDataUrl(targetPath)
   })
 
-  ipcMain.handle('fs:savePastedImage', (_e, base64Data: string, mimeType: string) => {
+  handleMainIpc('fs:savePastedImage', (_e, base64Data: string, mimeType: string) => {
     return savePastedImageToAssets(requireActiveWorkspace(), base64Data, mimeType)
   })
 
-  ipcMain.handle(
+  handleMainIpc(
     'fs:searchWorkspaceCards',
     (_e, _workspaceFolder: string, query: string, limit?: number) => {
       return searchWorkspaceCards(requireActiveWorkspace(), query, limit)
     }
   )
 
-  ipcMain.handle('preview:getLocalUrl', (_e, targetPath: string) => {
+  handleMainIpc('preview:getLocalUrl', (_e, targetPath: string) => {
     return previewServer!.getPreviewUrlForPath(targetPath)
   })
 
-  ipcMain.handle('shell:showInFolder', (_e, targetPath: string) => {
+  handleMainIpc('shell:showInFolder', (_e, targetPath: string) => {
     const safe = assertInsideWorkspace(requireActiveWorkspace(), targetPath)
     shell.showItemInFolder(safe)
   })
 
-  ipcMain.handle('shell:openPath', (_e, targetPath: string) => {
+  handleMainIpc('shell:openPath', (_e, targetPath: string) => {
     const safe = assertInsideWorkspace(requireActiveWorkspace(), targetPath)
     return shell.openPath(safe)
   })
 
-  ipcMain.handle('shell:openLinkedFile', (_e, targetPath: string) => {
+  handleMainIpc('shell:openLinkedFile', (_e, targetPath: string) => {
     if (typeof targetPath !== 'string') throw new Error('Invalid file path')
     const raw = targetPath.trim()
     if (!raw || raw.startsWith('\\\\') || raw.startsWith('//')) {
@@ -518,57 +586,63 @@ function registerIpc(): void {
     return shell.openPath(realPath)
   })
 
-  ipcMain.handle('workspace:listSnapshots', () => {
+  handleMainIpc('workspace:listSnapshots', () => {
     return listCompiledSnapshots(requireActiveWorkspace())
   })
 
-  ipcMain.handle('git:summary', () => {
+  handleMainIpc('git:summary', () => {
     return getGitSummary(requireActiveWorkspace())
   })
 
-  ipcMain.handle('git:diff', (_e, _workspaceFolder: string, relPath: string) => {
+  handleMainIpc('git:diff', (_e, _workspaceFolder: string, relPath: string) => {
     return getGitFileDiff(requireActiveWorkspace(), relPath)
   })
 
-  ipcMain.handle('shell:openExternal', (_e, url: string) => {
+  handleMainIpc('shell:openExternal', (_e, url: string) => {
     if (url.startsWith('http://') || url.startsWith('https://')) {
       return shell.openExternal(url)
     }
     return Promise.resolve()
   })
 
-  ipcMain.handle('pty:spawn', (_e, options: PtySpawnOptions) => {
-    return ptyManager!.spawn(options)
+  handleMainIpc('pty:spawn', (_e, options: PtySpawnOptions) => {
+    if (activePtyIds.size >= MAX_ACTIVE_PTY_SESSIONS) {
+      throw new Error(`Too many active terminal sessions (max ${MAX_ACTIVE_PTY_SESSIONS})`)
+    }
+    const res = ptyManager!.spawn(options)
+    activePtyIds.add(res.sessionId)
+    return res
   })
 
-  ipcMain.handle('pty:write', (_e, sessionId: string, data: string) => {
+  handleMainIpc('pty:write', (_e, sessionId: string, data: string) => {
     ptyManager?.write(sessionId, data)
   })
 
-  ipcMain.handle(
+  handleMainIpc(
     'pty:injectCommand',
     (_e, sessionId: string, text: string, submit?: boolean) => {
       ptyManager?.injectCommand(sessionId, text, submit ?? true)
     }
   )
 
-  ipcMain.handle('pty:resize', (_e, sessionId: string, cols: number, rows: number) => {
+  handleMainIpc('pty:resize', (_e, sessionId: string, cols: number, rows: number) => {
     ptyManager?.resize(sessionId, cols, rows)
   })
 
-  ipcMain.handle('pty:kill', (_e, sessionId: string) => {
+  handleMainIpc('pty:kill', (_e, sessionId: string) => {
+    activePtyIds.delete(sessionId)
     ptyManager?.kill(sessionId)
   })
 
-  ipcMain.handle('app:getMeta', () => {
+  handleMainIpc('app:getMeta', () => {
     return updaterService!.getAppMeta()
   })
 
-  ipcMain.handle('updater:check', () => {
+  handleMainIpc('updater:check', () => {
     return updaterService!.checkForUpdates()
   })
 
-  ipcMain.handle('updater:download', (_e, release: UpdateReleaseInfo) => {
+  handleMainIpc('updater:download', (_e, release: UpdateReleaseInfo) => {
     return updaterService!.downloadUpdate(release, (event) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('updater:progress', event)
@@ -576,11 +650,11 @@ function registerIpc(): void {
     })
   })
 
-  ipcMain.handle('updater:apply', (_e, filePath: string) => {
+  handleMainIpc('updater:apply', (_e, filePath: string) => {
     return updaterService!.applyDownloadedUpdate(filePath)
   })
 
-  ipcMain.handle('updater:reveal', (_e, filePath: string) => {
+  handleMainIpc('updater:reveal', (_e, filePath: string) => {
     updaterService!.revealDownloadedUpdate(filePath)
   })
 }

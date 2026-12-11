@@ -5,7 +5,7 @@ import {
   VALID_EDGE_PATTERNS
 } from '@shared/canvasMutation'
 
-export const CLI_VERSION = '0.4.6'
+export const CLI_VERSION = '0.4.7'
 
 export const NON_DESTRUCTIVE_ERROR =
   'Workhome CLI is strictly non-destructive: existing canvases, edges, and protected cards can never be deleted or modified. Create a new canvas with `workhome canvas create <name>`, append into empty space with `workhome canvas propose` / `workhome card add` / `workhome edge add`, or use `workhome card edit <cid>` ONLY on user-authorized [editable] cards.'
@@ -28,14 +28,15 @@ export function buildHelpText(): string {
     '  - Do not skimp on spacing: when wiring gets complex, increase `--gap` (e.g. `--gap 320`) or switch `--layout tb` / `lr` / `grid` to match the original flow direction, leaving room for edge labels and bends.',
     '',
     'Read-only queries:',
-    '  workhome guide                                        One-shot full Agent guide + examples + current state (alias: WorkHomeHelper)',
+    '  workhome guide | helper                               One-shot full Agent guide + examples + current state (alias: WorkHomeHelper)',
+    '  workhome --version | -v [--json]                      Print CLI version',
     '  workhome status [--canvas <c>] [--json]               Show workspace, active canvas, and enriched canvas inventory',
     '  workhome schema                                       Print batch JSON Schema + minimal examples',
     '  workhome canvas list [--json]                         List all .canvas files with absolute paths and link audit',
     '  workhome canvas links [canvas] [--json]               List file / sub-canvas references inside a canvas',
     '  workhome files [subpath] [--search <q>] [--hidden] [--max <n>] [--json]',
     '                                                        List workspace files or search by name (read-only)',
-    '  workhome canvas read [--canvas <c>] [--json]          Read full card/edge properties, permissions, and bounding box',
+    '  workhome canvas read [--canvas <c>] [--json]          Read full card/edge properties, permissions, and bounding box (alias: canvas inspect)',
     '  workhome canvas compile [--canvas <c>] [--mode concise|verbose] [--max-body <n>] [--write]',
     '  workhome card list [--canvas <c>] [--color <p>] [--prefix <A-Z>] [--json]',
     '  workhome card get <cid|id> [--canvas <c>] [--json]    Show one card with permissions and incoming/outgoing edges',
@@ -249,6 +250,53 @@ export function buildSchemaPayload(): Record<string, unknown> {
         ],
         kinds: ['sub-canvas', 'file'],
         resolution: 'relative refs resolve from the canvas directory, then from the workspace root; outside-workspace refs report resolvedPath: null and outsideWorkspace: true'
+      },
+      canvasRead: {
+        syntax: 'workhome canvas read [--canvas <c>] [--json]',
+        aliases: ['canvas inspect'],
+        returns: ['canvasPath', 'canvasName', 'readOnly', 'cardCount', 'edgeCount', 'bounds', 'cards', 'edges']
+      },
+      canvasCompile: {
+        syntax: 'workhome canvas compile [--canvas <c>] [--mode concise|verbose] [--max-body <n>] [--write] [--json]',
+        options: {
+          mode: 'concise (default) | verbose',
+          maxBody: 'character limit per card body (default: 1200)',
+          write: 'persist compiled Markdown to .workbench/out/<canvas>.md'
+        }
+      },
+      cardList: {
+        syntax: 'workhome card list [--canvas <c>] [--color <p>] [--prefix <A-Z>] [--json]',
+        returns: ['canvasPath', 'count', 'cards']
+      },
+      cardGet: {
+        syntax: 'workhome card get <cid|id> [--canvas <c>] [--json]',
+        returns: ['canvasPath', 'card', 'incoming', 'outgoing']
+      },
+      edgeList: {
+        syntax: 'workhome edge list [--canvas <c>] [--node <cid|id>] [--json]',
+        returns: ['canvasPath', 'count', 'edges']
+      }
+    },
+    writeCommands: {
+      canvasCreate: {
+        syntax: 'workhome canvas create <name> [--stdin|--file <p>|--data <json>] [--prefix <A-Z>] [--layout lr|tb|grid] [--allow-suffix] [--json]',
+        policy: 'Creates a new .canvas file inside .workbench/canvases/; refuses to overwrite existing canvases unless --allow-suffix auto-numbers.'
+      },
+      canvasDuplicate: {
+        syntax: 'workhome canvas duplicate <source> [--name <new-name>] [--json]',
+        policy: 'Losslessly duplicates an existing canvas into a new file without overwriting.'
+      },
+      canvasPropose: {
+        syntax: 'workhome canvas propose [--canvas <c>] [--stdin|--file <p>|--data <json>] [--prefix <A-Z>] [--layout lr|tb|grid] [--gap <px>] [--json]',
+        policy: 'Appends a laid-out subgraph into empty space to the right of existing cards; rejects read-only canvases.'
+      },
+      cardAdd: {
+        syntax: 'workhome card add --title <t> [--body <b>] [--cid <B1>|--prefix <A-Z>] [--color <p>] [--collapsed] [--tag <t>] [--near <cid> | --x <n> --y <n>] [--width <n>] [--height <n>] [--canvas <c>] [--json]',
+        policy: 'Appends a single card without modifying existing cards; rejects read-only canvases.'
+      },
+      edgeAdd: {
+        syntax: 'workhome edge add --from <cid|id> --to <cid|id> [--label <l>] [--color <p>] [--pattern <p>] [--from-side <s>] [--to-side <s>] [--canvas <c>] [--json]',
+        policy: 'Appends a directed edge between existing cards (skips exact duplicates); rejects read-only canvases.'
       }
     },
     authorizedWriteCommands: {

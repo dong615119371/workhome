@@ -1,34 +1,19 @@
 /**
  * Canonical persistence registry & safe browser-storage helpers for Workhome.
  *
- * Workhome persists data in **three distinct tiers**. Keeping them apart is what
- * keeps upgrades loss-free and keeps renderer state predictable:
+ * Workhome persists data in **two active tiers**:
  *
  * 1. **Global UI preferences — `localStorage`** (`STORAGE_KEYS.global`)
  *    Machine-wide, workspace-independent preferences (settings blob, theme,
- *    sidebar / right-dock open state, dock widths). These outlive every
- *    workspace and every window; they are read at boot before any workspace
- *    file is touched.
+ *    sidebar / right-dock open state, dock widths, recent workspaces).
  *
  * 2. **Workspace files & state — main-process file system**
  *    The `.canvas` documents and `.workbench/state.json` live next to the
  *    user's project and are read/written by the main process (`src/main/fs`).
- *    They are *never* stored in `localStorage` / `sessionStorage`; the renderer
- *    only talks to them through IPC. This tier is therefore intentionally
- *    absent from `STORAGE_KEYS`.
- *
- * 3. **Session / per-tab UI transient state — `sessionStorage`**
- *    (`STORAGE_KEYS.session`) Per-tab composer drafts, recall history and
- *    floating-composer layouts. They must survive tab switches, dock
- *    collapse/expand and canvas switches, but they must *not* leak into the
- *    next window session, so they belong to `sessionStorage`.
  *
  * Every helper in this module is **best-effort and never throws**: Electron may
  * run with storage disabled, users may be in private mode, and the quota may be
  * exhausted. A persistence failure must never break typing, dragging or boot.
- * An optional `storage` override is accepted for unit testing (any object with
- * the three Web Storage methods works — a real DOM `Storage` satisfies it), and
- * defaults to the ambient `localStorage` / `sessionStorage`.
  */
 
 /**
@@ -47,11 +32,6 @@ export const STORAGE_KEYS = {
     sidebarWidth: 'wb-sidebar-width-px',
     rightDockWidth: 'wb-terminal-width-px',
     recentWorkspaces: 'wb-recent-workspaces-v1'
-  },
-  /** Tier 3 — session / per-tab UI transient state (`sessionStorage`). */
-  session: {
-    terminalDrafts: 'wb-terminal-drafts-v1',
-    terminalComposerLayouts: 'wb-terminal-composer-layouts-v1'
   }
 } as const
 
@@ -82,10 +62,6 @@ function resolveLocalStorage(storage?: StorageLike | null): StorageLike | null {
   return resolveStorage('localStorage', storage)
 }
 
-function resolveSessionStorage(storage?: StorageLike | null): StorageLike | null {
-  return resolveStorage('sessionStorage', storage)
-}
-
 function readRaw(storage: StorageLike | null, key: string): string | null {
   if (!storage || !key) return null
   try {
@@ -99,16 +75,6 @@ function writeRaw(storage: StorageLike | null, key: string, value: string): bool
   if (!storage || !key) return false
   try {
     storage.setItem(key, value)
-    return true
-  } catch {
-    return false
-  }
-}
-
-function removeRaw(storage: StorageLike | null, key: string): boolean {
-  if (!storage || !key) return false
-  try {
-    storage.removeItem(key)
     return true
   } catch {
     return false
@@ -206,24 +172,4 @@ export function readLocalJson<T = unknown>(key: string, storage?: StorageLike | 
 
 export function writeLocalJson(key: string, value: unknown, storage?: StorageLike | null): boolean {
   return writeJson(resolveLocalStorage(storage), key, value)
-}
-
-/* ------------------------------------------------------------------ *
- * Tier 3 — session / per-tab UI transient state (`sessionStorage`)
- * ------------------------------------------------------------------ */
-
-export function readSessionJson<T = unknown>(key: string, storage?: StorageLike | null): T | null {
-  return readJson<T>(resolveSessionStorage(storage), key)
-}
-
-export function writeSessionJson(
-  key: string,
-  value: unknown,
-  storage?: StorageLike | null
-): boolean {
-  return writeJson(resolveSessionStorage(storage), key, value)
-}
-
-export function removeSessionKey(key: string, storage?: StorageLike | null): boolean {
-  return removeRaw(resolveSessionStorage(storage), key)
 }

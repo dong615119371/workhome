@@ -1,37 +1,50 @@
+import crypto from 'crypto'
 import fs from 'fs'
 import http from 'http'
 import path from 'path'
+import { assertInsideWorkspace } from './fs/pathGuard'
 
 const MIME_MAP: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.htm': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
   '.mjs': 'application/javascript; charset=utf-8',
-  '.cjs': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
   '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.bmp': 'image/bmp',
   '.ico': 'image/x-icon',
+  '.avif': 'image/avif',
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
   '.ttf': 'font/ttf',
-  '.wasm': 'application/wasm',
+  '.otf': 'font/otf',
+  '.map': 'application/json; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',
-  '.md': 'text/plain; charset=utf-8'
+  '.md': 'text/plain; charset=utf-8',
+  '.pdf': 'application/pdf',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.wasm': 'application/wasm'
 }
 
 export class LocalPreviewServer {
   private server: http.Server | null = null
   private port = 0
+  private readonly token: string
   private getRoot: () => string
 
   constructor(getRoot: () => string) {
     this.getRoot = getRoot
+    this.token = crypto.randomBytes(16).toString('hex')
   }
 
   async ensureStarted(): Promise<number> {
@@ -55,7 +68,26 @@ export class LocalPreviewServer {
     })
   }
 
+  private isAllowedHost(hostHeader: string | undefined): boolean {
+    if (!hostHeader || this.port <= 0) return false
+    const host = hostHeader.trim().toLowerCase()
+    return host === `127.0.0.1:${this.port}` || host === `localhost:${this.port}`
+  }
+
+  private isValidToken(candidate: string): boolean {
+    const expectedBuf = Buffer.from(this.token, 'utf8')
+    const actualBuf = Buffer.from(candidate, 'utf8')
+    if (actualBuf.length !== expectedBuf.length) return false
+    return crypto.timingSafeEqual(actualBuf, expectedBuf)
+  }
+
   private handleRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
+    if (!this.isAllowedHost(req.headers.host)) {
+      res.writeHead(403)
+      res.end('Forbidden')
+      return
+    }
+
     const root = path.resolve(this.getRoot())
     if (!root || !fs.existsSync(root)) {
       res.writeHead(404)
@@ -73,13 +105,39 @@ export class LocalPreviewServer {
       return
     }
 
-    const rel = decoded.replace(/^\/+/, '')
-    let target = path.resolve(root, rel)
+    if (!decoded.startsWith('/')) {
+      res.writeHead(403)
+      res.end('Forbidden')
+      return
+    }
 
-    // Strict workspace boundary check
-    const rootLower = root.toLowerCase()
-    const targetLower = target.toLowerCase()
-    if (targetLower !== rootLower && !targetLower.startsWith(rootLower + path.sep)) {
+    const afterLeadingSlash = decoded.slice(1)
+    const tokenEndIdx = afterLeadingSlash.indexOf('/')
+    if (tokenEndIdx === -1) {
+      res.writeHead(403)
+      res.end('Forbidden')
+      return
+    }
+
+    const candidateToken = afterLeadingSlash.slice(0, tokenEndIdx)
+    if (!this.isValidToken(candidateToken)) {
+      res.writeHead(403)
+      res.end('Forbidden')
+      return
+    }
+
+    const rel = afterLeadingSlash.slice(tokenEndIdx + 1)
+    const segments = rel.split(/[/\\]+/).filter((seg) => seg.length > 0)
+    if (segments.some((seg) => seg.startsWith('.'))) {
+      res.writeHead(403)
+      res.end('Forbidden')
+      return
+    }
+
+    let target: string
+    try {
+      target = assertInsideWorkspace(root, path.resolve(root, rel))
+    } catch {
       res.writeHead(403)
       res.end('Forbidden')
       return
@@ -93,7 +151,7 @@ export class LocalPreviewServer {
       }
       const stat = fs.statSync(target)
       if (stat.isDirectory()) {
-        const indexPath = path.join(target, 'index.html')
+        const indexPath = assertInsideWorkspace(root, path.join(target, 'index.html'))
         if (fs.existsSync(indexPath) && fs.statSync(indexPath).isFile()) {
           target = indexPath
         } else {
@@ -104,7 +162,12 @@ export class LocalPreviewServer {
       }
 
       const ext = path.extname(target).toLowerCase()
-      const mime = MIME_MAP[ext] ?? 'application/octet-stream'
+      if (!Object.prototype.hasOwnProperty.call(MIME_MAP, ext)) {
+        res.writeHead(403)
+        res.end('Forbidden')
+        return
+      }
+      const mime = MIME_MAP[ext]
       res.writeHead(200, {
         'Content-Type': mime,
         'Cache-Control': 'no-store'
@@ -119,16 +182,11 @@ export class LocalPreviewServer {
   async getPreviewUrlForPath(targetPath: string): Promise<string> {
     const port = await this.ensureStarted()
     const root = path.resolve(this.getRoot())
-    const resolved = path.resolve(targetPath)
-    const rootLower = root.toLowerCase()
-    const resolvedLower = resolved.toLowerCase()
-    if (resolvedLower !== rootLower && !resolvedLower.startsWith(rootLower + path.sep)) {
-      throw new Error('Path escapes the current workspace')
-    }
+    const resolved = assertInsideWorkspace(root, targetPath)
 
     let finalPath = resolved
     if (fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()) {
-      const idx = path.join(resolved, 'index.html')
+      const idx = assertInsideWorkspace(root, path.join(resolved, 'index.html'))
       if (!fs.existsSync(idx)) {
         throw new Error('No index.html found in this directory')
       }
@@ -140,7 +198,7 @@ export class LocalPreviewServer {
       .split('/')
       .map((seg) => encodeURIComponent(seg))
       .join('/')
-    return `http://127.0.0.1:${port}/${encodedPath}`
+    return `http://127.0.0.1:${port}/${this.token}/${encodedPath}`
   }
 
   close(): void {
