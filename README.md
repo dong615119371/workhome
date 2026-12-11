@@ -1,10 +1,12 @@
-# Workhome（工作屋）
+# Workhome
 
-> **一个白板是帮助人们理清楚自己的思路，而一个双向的白板则是给双方都能尽量透明地展示自己的思维。**
+> 将无限画布与终端 AI Agent 双向打通的本地桌面工作台。
 
 中文 | [English](./README.en.md)
 
-Workhome 是一款本地优先的桌面工作台（Electron + React + JSON Canvas + 内置终端），将**自由无限白板**与**多标签终端 / 文件浏览 / 代码预览 / 内置浏览器 / Git 审查**融合在同一个窗口里，专为**人类与 AI Agent 的双向思维对齐**而设计。
+Workhome 把无限画布、多标签终端、文件浏览器、内置浏览器和 Git Diff 审查整合在同一个桌面环境中。你可以在画布上梳理复杂架构与约束，将其编译为结构化上下文交给终端里的 Agent，再让 Agent 通过 CLI 把方案直接写回画布。
+
+**Workhome 不绑定任何 Agent 或模型生态。** 内置终端随时敞开，你可以直接运行 Claude Code、Codex、Antigravity 或任何你习惯的命令行工具。
 
 <p align="center">
   <picture>
@@ -14,41 +16,54 @@ Workhome 是一款本地优先的桌面工作台（Electron + React + JSON Canva
   </picture>
 </p>
 
----
+## 为什么需要 Workhome？
 
-## 为什么做 Workhome
+用 CLI Agent 做复杂工程时，通常有三个绕不开的痛点：
 
-写代码、拆需求、做架构评审时，纯聊天框很难表达网状逻辑，而传统白板又只面向人类——AI 既看不清图里的结构，也无法把自己的理解画回白板上。
+- **长对话容易丢约束**：聊到后面，AI 经常忘记前期定好的架构边界，顺手把不该改的地方重构了。
+- **纯文本看不清网状关系**：需求拆解、模块依赖、多方案对比天然是网状的，塞进线性对话或长篇 Markdown 里很难一眼看清全局。
+- **白板和执行环境割裂**：在普通白板工具里画完图，还得手动转写成文字喂给终端，AI 的输出也没法直接回到图里继续迭代。
 
-Workhome 的工作流只有两步：
+Workhome 的做法是：先在画布上把结构、依赖和边界画清楚，再让 AI 读这个结构，并把它的理解写回画布。
 
-1. **人画思路 -> 一键编译喂给 AI**：在白板上拖拽卡片与语义连线，Workhome 自动将图结构编译为干净的语义 Markdown（纯树 -> 缩进大纲；DAG / 环 -> Mermaid `flowchart LR` + 拓扑分层 + 邻域关系），不含坐标颜色等噪音，一键发送给内置终端里的任意 Agent（Claude Code / Codex / Gemini CLI / Aider 等）。
-2. **AI 画回白板 -> 非破坏性并排对照**：Agent 通过内置 `workhome` CLI 读取画布、开新画布，或在当前画布**右侧空白区**自动排版并落图。CLI 在代码层强制**非破坏性**——永不覆盖或删除人类的既有卡片；主界面实时热刷新且不跳视口，双方思维并排透明可见。
+## 核心工作流
+
+### 1. 在无限画布上组织结构
+
+把需求、约束、问题和方案拆成节点，用连线表达依赖、冲突或优先级。支持自由拖拽、视觉分组框、子画布层级、折叠展开、文档/图片链接（支持直接粘贴截图）和持续重构，让项目脉络保持可见。
+
+### 2. 编译为无噪音的语义化上下文
+
+一键将画布（及关联子画布）编译为结构化 Markdown：
+
+- 树状结构自动转为缩进大纲；
+- 复杂有向图自动转为 Mermaid 流程图及关系描述；
+- 自动剔除坐标、颜色等纯视觉噪音，只保留对 AI 有用的语义信息，实时落盘并直接交给终端里的 Agent 读取。
+
+### 3. 通过 CLI 双向写回画布（零配置、无污染）
+
+借助内置的 Workhome CLI，外部 Agent 不仅能读取当前画布，还可以创建新画布，或在现有画布的空白区域追加方案与节点（也可在人类明确勾选「允许 AI 编辑」白名单的卡片上原地修订）。AI 的产出不再只是一段刷屏的终端日志，而是画布上可直接审查、批注、修改的实体节点。
+
+**无需配置复杂的 MCP，也不往你的环境里塞全局 Skill。** 所有操作说明都直接内聚在命令行中：Agent 在读取或操作画布前，只需运行一次 `workhome helper`（或 `workhome guide` / `WorkHomeHelper`）即可获取完整用法，随用随查、零环境污染。
+
+### 4. 单窗口完成思考与执行
+
+常用工具直接集成在画布旁边，减少窗口切换：
+
+- **多标签终端**：运行 Claude Code、Codex、Antigravity 等任意命令行工具，支持标签自动命名、终端内搜索（`Ctrl+F`）、多套浅深配色与右键模式；
+- **文件浏览器 & 查看器**：直接浏览工作区文件、文本与图片；
+- **Git Diff 审查**：随时检查代码变更；
+- **内置浏览器 & Markdown 预览**：查资料、核对画布编译结果。
 
 <p align="center">
   <img alt="Workhome 人机双向白板实时演示：一键编译投喂终端 Agent 并热刷新右侧方案卡片" src="./docs/assets/demo-bidirectional.gif" width="100%">
 </p>
 
----
+## 设计原则
 
-## 核心特性
-
-- **双向协作白板（非破坏性 CLI + 热重载）**
-  - 内置终端自动注入会话级 `workhome` 与 `WorkHomeHelper` 命令，零全局 `PATH` 污染；便携包根目录同时附带 `workhome.cmd` 与 `WorkHomeHelper.cmd`，外部 Agent 无需安装 Node.js 即可直接调用。
-  - 支持 `guide`（一键输出工作区上下文、规则、完整命令与 JSON 示例）、`read`、`compile`、`canvas create / duplicate / propose`、`card add`、`edge add`。
-  - 批注零新增 UI：直接建一张醒目卡片拉一条标明「批注 / 疑问 / 修改建议」的关系线指向目标卡片，双方即可无障碍理解。
-- **双层零抖动工作台**
-  - 底层永久 `100% × 100%` 无限画布，上层悬浮侧边栏与多标签工作坞（终端 / 文件浏览器 / 文本与图片查看器 / 轻量内置浏览器 / Markdown 编译预览 / Git Diff 审查），开关或拖拽面板时画布不抖动、视口不偏移。
-  - 工作坞支持自由拖宽至 **100% 全屏**（`Ctrl+Shift+J` 最大化/还原，`Ctrl+J` 瞬切全屏终端与纯画布），支持左右栏位置一键互换，FitView 自动按未被遮挡的可视区居中。
-- **丝滑画布与对齐手感**
-  - 卡片与语义连线支持 7 种色板、折叠展开、自动避障路由与端口防重叠。
-  - 智能参考线带**磁滞脱离保护**（`<= 5px` 吸附，`> 9px` 脱离），防止松手瞬间微颤偏移；网格对齐默认**松手轻落格（Snap on Drop）**，按住 `Alt` 临时关闭吸附。
-- **本地明文存储与安全边界**
-  - 原生 JSON Canvas（`.canvas`）格式存放在用户指定工作区，不锁死数据；支持 50 步撤销重做、编译快照与工作区路径越界守卫；删除操作统一走系统回收站。
-- **版本显示与应用内更新**
-  - 侧边栏与「设置 -> 关于与更新」直连 GitHub Releases，支持零依赖检查更新、进度条下载及 Windows 便携版一键替换重启。
-
----
+- **不绑定生态，保留选择权**：内置终端完全开放，你习惯用什么 Agent 就跑什么。后续也会考虑内置 GUI 封装的命令行 Agent，给不习惯纯黑框终端的用户多一个开箱即用的选择。
+- **零侵入，不污染全局环境**：拒绝往你的本地环境里强塞全局 Skill 或繁琐的 MCP 配置。只要 Agent 能调终端，跑一遍 `workhome helper` 就能直接上手。
+- **人定边界，AI 发挥**：明确标出哪些架构和约束不可动摇（默认保护 + 画布只读锁定），哪些局部卡片允许 AI 自主修订（显式白名单授权），减少无效沟通和越界修改。
 
 ## 快速开始
 
@@ -81,27 +96,28 @@ pnpm build         # 编译 main / cli / preload / renderer 产物
 pnpm package:win   # 打包 Windows x64 便携版 .zip（输出至 release/）
 ```
 
----
-
 ## AI Agent CLI 速查
 
-在 Workhome 内置终端中直接运行 `WorkHomeHelper`（或 `workhome guide`），或在外部 Agent 中调用便携目录下的 `WorkHomeHelper.cmd`，即可一次性获取当前激活工作区、激活画布、安全规则与可复制的 JSON 示例。
+在 Workhome 内置终端中直接运行 `workhome helper`（或等价的 `workhome guide` / `WorkHomeHelper`），或在外部 Agent 中调用便携目录下的 `WorkHomeHelper.cmd`，即可一次性获取当前激活工作区、激活画布、安全规则、完整命令列表与可复制的 JSON 示例。
 
 常用子命令：
 
 ```bash
-WorkHomeHelper                               # 一键查看完整协作手册与当前工作区状态
+workhome helper                              # 一键查看完整协作手册与当前工作区状态
+workhome status                              # 查看工作区、激活画布与画布清单
 workhome canvas list                         # 列出当前工作区所有 .canvas 画布
+workhome canvas links                        # 审计画布内的文件 / 子画布引用是否有效
+workhome canvas read                         # 读取卡片与连线的完整属性、权限与包围盒
 workhome canvas compile                      # 编译当前激活画布为 Markdown 输出到 stdout
 workhome canvas create --name "方案评审" --stdin < spec.json
 workhome canvas propose --stdin < proposal.json   # 在当前画布右侧空白区非破坏性追加对照方案
 workhome card add --title "建议" --body "..." --color amber
+workhome card edit A1 --body "..."           # 仅在人类勾选「允许 AI 编辑」白名单的卡片上原地修订
 workhome edge add --from A1 --to C1 --label "批注"
+workhome files --search spec --max 20         # 列出工作区文件或按名称搜索（只读）
 ```
 
-> **安全不变量**：CLI 仅开放读取、编译、新建画布与追加新卡片/连线；任何试图删除、改写或重命名已有画布/卡片/连线的命令都会被硬拦截并返回退出码 `2`（`FORBIDDEN_DESTRUCTIVE_OP`）。
-
----
+> **安全不变量**：CLI 默认严格非破坏性——只开放读取、编译、新建画布与追加新卡片/连线，永不覆盖或删除人类的既有卡片。唯一的原地修改入口是 `workhome card edit <cid>`，且仅对人类显式授权为 `aiEditable`（未 `locked`）的卡片生效；标为只读的画布会拦截所有 CLI 写入（`CANVAS_READ_ONLY`）。任何越界操作都会被硬拦截并返回退出码 `2`（`FORBIDDEN_DESTRUCTIVE_OP`）。
 
 ## 常用快捷键
 
@@ -115,11 +131,11 @@ workhome edge add --from A1 --to C1 --label "批注"
 | `Ctrl + S` | 立即保存当前画布 |
 | `Ctrl + ,` | 打开设置（含画布对齐、左右栏互换、编译模板、关于与更新） |
 | `Ctrl + Z` / `Ctrl + Y` | 画布撤销 / 重做（`Ctrl + Shift + Z` 亦可重做） |
-| `Ctrl + C` / `Ctrl + V` / `Ctrl + D` | 复制 / 粘贴 / 快速副本选中卡片 |
+| `Ctrl + C` / `Ctrl + V` / `Ctrl + D` | 复制 / 粘贴 / 快速副本选中卡片（`Ctrl + V` 也可直接把剪贴板截图落成图片卡片） |
+| `Ctrl + F` | 在终端内搜索回滚缓冲（终端标签内） |
+| `Shift + Enter` | 终端内换行而不提交（多行输入） |
 | `Ctrl + +` / `Ctrl + -` / `Ctrl + 0` | 画布放大 / 缩小 / 重置 100% 缩放 |
 | 拖动时按住 `Alt` | 临时禁用智能参考线与网格吸附 |
-
----
 
 ## 目录结构与 Agent 维护指南
 
@@ -131,8 +147,6 @@ workhome edge add --from A1 --to C1 --label "批注"
 - `src/renderer/src/` — React 19 + `@xyflow/react` + Zustand 5 渲染层（4 个独立 Store Slice、画布组件与多标签工作坞）
 - `tests/` — Vitest 单元测试套件
 
----
-
 ## 致谢与开源组件
 
 Workhome 的实现离不开以下优秀的开源项目（均按其各自开源协议使用）：
@@ -143,8 +157,6 @@ Workhome 的实现离不开以下优秀的开源项目（均按其各自开源�
 - **UI 与图标**：[Radix UI](https://www.radix-ui.com/)、[Lucide](https://lucide.dev/)
 - **命令面板**：[cmdk](https://cmdk.paco.me/)
 - **样式与渲染工具**：[class-variance-authority](https://cva.style/)、[clsx](https://github.com/lukeed/clsx)、[tailwind-merge](https://github.com/dcastil/tailwind-merge)、[react-markdown](https://github.com/remarkjs/react-markdown)
-
----
 
 ## 许可协议
 

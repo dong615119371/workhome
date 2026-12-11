@@ -5,17 +5,20 @@ import {
   VALID_EDGE_PATTERNS
 } from '@shared/canvasMutation'
 
-export const CLI_VERSION = '0.4.5'
+export const CLI_VERSION = '0.4.6'
 
 export const NON_DESTRUCTIVE_ERROR =
-  'Workhome CLI is strictly non-destructive: existing canvases, cards, and edges can never be modified or deleted. Create a new canvas with `workhome canvas create <name>`, or append into empty space with `workhome canvas propose` / `workhome card add` / `workhome edge add`.'
+  'Workhome CLI is strictly non-destructive: existing canvases, edges, and protected cards can never be deleted or modified. Create a new canvas with `workhome canvas create <name>`, append into empty space with `workhome canvas propose` / `workhome card add` / `workhome edge add`, or use `workhome card edit <cid>` ONLY on user-authorized [editable] cards.'
 
 export function buildHelpText(): string {
   return [
     `workhome v${CLI_VERSION} — non-destructive bidirectional whiteboard CLI for AI Agents`,
     '',
     'Hard rules (enforced in code):',
-    '  - Never modify or delete existing human canvases, cards, or edges. All writes are limited to "create a new canvas" or "append into empty space".',
+    '  - Never delete or overwrite existing human canvases or edges, and never modify protected cards. Writes default to "create a new canvas" or "append into empty space".',
+    '  - Whitelist-only in-place card edits: `workhome card edit <cid>` ONLY updates cards explicitly marked `[editable]` by the user (`aiEditable: true`, not `locked`).',
+    '  - Read-only canvases (`(read-only)` / `readOnly: true`) reject ALL writes (`canvas propose`, `card add`, `edge add`, `card edit`) with exit code 2.',
+    '  - Explicit sub-canvas scope: permissions never inherit from a parent canvas or portal card into linked sub-canvases; pass `--canvas <sub.canvas>` explicitly.',
     '  - Independent new plan -> `workhome canvas create <name> --stdin` (auto-laid out in a single pass).',
     '  - Understand / revise / annotate a human plan -> `workhome canvas propose --stdin` (keeps every existing card untouched and lays out side-by-side to the right).',
     '  - Every command supports `--json` for structured output, plus `--workspace <dir>` and `--canvas <name-or-path>`.',
@@ -32,15 +35,15 @@ export function buildHelpText(): string {
     '  workhome canvas links [canvas] [--json]               List file / sub-canvas references inside a canvas',
     '  workhome files [subpath] [--search <q>] [--hidden] [--max <n>] [--json]',
     '                                                        List workspace files or search by name (read-only)',
-    '  workhome canvas read [--canvas <c>] [--json]          Read full card/edge properties and bounding box',
+    '  workhome canvas read [--canvas <c>] [--json]          Read full card/edge properties, permissions, and bounding box',
     '  workhome canvas compile [--canvas <c>] [--mode concise|verbose] [--max-body <n>] [--write]',
     '  workhome card list [--canvas <c>] [--color <p>] [--prefix <A-Z>] [--json]',
-    '  workhome card get <cid|id> [--canvas <c>] [--json]    Show one card with its incoming/outgoing edges',
+    '  workhome card get <cid|id> [--canvas <c>] [--json]    Show one card with permissions and incoming/outgoing edges',
     '  workhome edge list [--canvas <c>] [--node <cid|id>] [--json]',
     '',
     'Enriched status / canvas list fields (JSON):',
     '  name, fileName, fullPath (absolute), compiledMarkdownPath (absolute), compiledMarkdownExists,',
-    '  nodeCount, updatedAt, isActive, linkedSubCanvases[{ cid, file, resolvedPath, exists, outsideWorkspace }]',
+    '  readOnly, nodeCount, updatedAt, isActive, linkedSubCanvases[{ cid, file, resolvedPath, exists, outsideWorkspace }]',
     '',
     'Non-destructive writes (full parity with the GUI visual vocabulary):',
     '  workhome canvas create <name> [--stdin|--file <p>|--data <json>] [--prefix <A-Z>] [--layout lr|tb|grid] [--allow-suffix]',
@@ -48,6 +51,9 @@ export function buildHelpText(): string {
     '  workhome canvas propose [--canvas <c>] [--stdin|--file <p>|--data <json>] [--prefix <A-Z>] [--layout lr|tb|grid] [--gap <px>]',
     '  workhome card add --title <t> [--body <b>] [--cid <B1>|--prefix <A-Z>] [--color <p>] [--collapsed] [--tag <t>] [--near <cid> | --x <n> --y <n>] [--width <n>] [--height <n>]',
     '  workhome edge add --from <cid|id> --to <cid|id> [--label <l>] [--color <p>] [--pattern <p>] [--from-side <s>] [--to-side <s>]',
+    '',
+    'Authorized in-place card edits (whitelist-only `[editable]` cards, unlocked, non-read-only canvas):',
+    '  workhome card edit <cid|id> [--title <t>] [--body <b>] [--tag <t>] [--color <p>] [--collapsed true|false] [--canvas <c>] [--json]',
     '',
     'Enums:',
     `  Card color (--color):   ${VALID_CARD_COLORS.join(' | ')}`,
@@ -61,7 +67,7 @@ export function buildHelpText(): string {
 export function buildGuideText(context?: {
   workspaceFolder: string
   activeCanvasName: string | null
-  canvases: { name: string; nodeCount: number; isActive: boolean }[]
+  canvases: { name: string; nodeCount: number; isActive: boolean; readOnly?: boolean }[]
 }): string {
   const schema = buildSchemaPayload()
   const proposeExample = (schema.examples as { proposeSideBySide: { stdin: unknown } })
@@ -86,7 +92,10 @@ export function buildGuideText(context?: {
         `  Canvases:      ${
           context.canvases.length > 0
             ? context.canvases
-                .map((c) => `${c.isActive ? '*' : ''}${c.name}(${c.nodeCount} cards)`)
+                .map(
+                  (c) =>
+                    `${c.isActive ? '*' : ''}${c.name}${c.readOnly ? ' (read-only)' : ''}(${c.nodeCount} cards)`
+                )
                 .join(' / ')
             : '(empty)'
         }`,
@@ -117,7 +126,11 @@ export function buildGuideText(context?: {
     '  workhome files --search spec --max 20 --json',
     '',
     'Quick example 5 — audit all local file / sub-canvas references in the active canvas:',
-    '  workhome canvas links --json'
+    '  workhome canvas links --json',
+    '',
+    'Quick example 6 — update a user-authorized `[editable]` card in-place (or target a sub-canvas explicitly):',
+    '  workhome card edit C1 --title "Refined spec" --body "Updated details" --collapsed false --json',
+    '  workhome card edit A1 --body "Sub-canvas update" --canvas sub.canvas --json'
   ].join('\n')
 }
 
@@ -125,7 +138,15 @@ export function buildSchemaPayload(): Record<string, unknown> {
   return {
     version: CLI_VERSION,
     nonDestructivePolicy:
-      'Append-only / create-only. Existing canvases, cards, and edges are immutable through CLI.',
+      'Append-only / create-only by default, with whitelist-only in-place edits via `workhome card edit <cid>` on `[editable]` unlocked cards. Canvases marked `(read-only)` reject all writes.',
+    permissionModel: {
+      cardEditPolicy:
+        'Whitelist-only: `workhome card edit <cid>` requires `x-wb.aiEditable === true`, `x-wb.locked !== true`, and a writable canvas; all other existing cards, edges, and geometries remain immutable.',
+      readOnlyCanvasPolicy:
+        'When a canvas has `x-wb.readOnly === true` (`(read-only)`), all CLI writes (`canvas propose`, `card add`, `edge add`, `card edit`) exit with code 2 (`CANVAS_READ_ONLY`).',
+      subCanvasScope:
+        'Permissions never inherit across parent -> sub-canvas links. Always pass `--canvas <sub.canvas>` explicitly when targeting a sub-canvas.'
+    },
     enums: {
       cardColor: VALID_CARD_COLORS,
       edgeColor: VALID_EDGE_COLORS,
@@ -180,8 +201,8 @@ export function buildSchemaPayload(): Record<string, unknown> {
         syntax: 'workhome status [--canvas <c>] [--json]',
         returns: {
           workspaceFolder: 'absolute workspace path',
-          activeCanvas: 'name, fullPath, compiledMarkdownPath, compiledMarkdownExists, linkedSubCanvases (and canvas-list fields)',
-          canvases: 'enriched entries with absolute fullPath / compiledMarkdownPath and linkedSubCanvases'
+          activeCanvas: 'name, fullPath, compiledMarkdownPath, compiledMarkdownExists, readOnly, linkedSubCanvases (and canvas-list fields)',
+          canvases: 'enriched entries with absolute fullPath / compiledMarkdownPath, readOnly, and linkedSubCanvases'
         }
       },
       canvasList: {
@@ -192,6 +213,7 @@ export function buildSchemaPayload(): Record<string, unknown> {
           'fullPath',
           'compiledMarkdownPath',
           'compiledMarkdownExists',
+          'readOnly',
           'nodeCount',
           'updatedAt',
           'isActive',
@@ -227,6 +249,15 @@ export function buildSchemaPayload(): Record<string, unknown> {
         ],
         kinds: ['sub-canvas', 'file'],
         resolution: 'relative refs resolve from the canvas directory, then from the workspace root; outside-workspace refs report resolvedPath: null and outsideWorkspace: true'
+      }
+    },
+    authorizedWriteCommands: {
+      cardEdit: {
+        syntax:
+          'workhome card edit <cid|id> [--title <t>] [--body <b>] [--tag <t>] [--color <p>] [--collapsed true|false] [--canvas <c>] [--json]',
+        scope:
+          'Whitelist-only in-place edit on cards marked `[editable]` (`aiEditable: true`, not `locked`) in a non-read-only canvas. Pass `--canvas <sub.canvas>` explicitly for sub-canvases.',
+        errorCodes: ['CANVAS_READ_ONLY', 'CARD_NOT_AI_EDITABLE', 'CARD_LOCKED']
       }
     },
     examples: {

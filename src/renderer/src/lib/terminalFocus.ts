@@ -60,13 +60,12 @@ export function isNonTerminalEditable(el: EditableElementLike | null | undefined
 }
 
 /**
- * Returns true if the element is already inside a terminal input target
- * (either xterm itself or the floating terminal composer).
+ * Returns true if the element is already inside the terminal input target.
  */
 export function isInsideTerminalInput(el: EditableElementLike | null | undefined): boolean {
   if (!el) return false
   if (el.classList?.contains('xterm-helper-textarea')) return true
-  if (el.closest?.('.wb-xterm-host') || el.closest?.('.wb-terminal-composer')) return true
+  if (el.closest?.('.wb-xterm-host')) return true
   return false
 }
 
@@ -74,7 +73,7 @@ export type KeyRedirectAction =
   | { kind: 'ignore' }
   | { kind: 'focus-only' }
   | { kind: 'text'; text: string }
-  | { kind: 'pty-sequence'; seq: string; composerEditable?: 'enter' | 'backspace' }
+  | { kind: 'pty-sequence'; seq: string }
 
 /**
  * Decide whether an unfocused global keydown event should redirect focus (and
@@ -105,9 +104,9 @@ export function classifyGlobalTerminalKey(
 
   switch (e.key) {
     case 'Enter':
-      return { kind: 'pty-sequence', seq: '\r', composerEditable: 'enter' }
+      return { kind: 'pty-sequence', seq: '\r' }
     case 'Backspace':
-      return { kind: 'pty-sequence', seq: '\x7f', composerEditable: 'backspace' }
+      return { kind: 'pty-sequence', seq: '\x7f' }
     case 'ArrowUp':
       return { kind: 'pty-sequence', seq: '\x1b[A' }
     case 'ArrowDown':

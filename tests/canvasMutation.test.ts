@@ -7,7 +7,12 @@ import {
   nodeToRectBox,
   rectsOverlap
 } from '@shared/canvasLayout'
-import { appendCardToDoc, appendSubgraphToDoc } from '@shared/canvasMutation'
+import {
+  appendCardToDoc,
+  appendSubgraphToDoc,
+  editAuthorizedCardInDoc,
+  isCanvasReadOnly
+} from '@shared/canvasMutation'
 
 function makeHumanDoc(): CanvasDoc {
   return {
@@ -265,5 +270,149 @@ describe('canvasLayout & canvasMutation', () => {
     expect(Math.round(vp!.x + 200 * vp!.zoom)).toBe(500)
     // Graph center Y = 50 -> screen center Y = vp.y + 50 * vp.zoom must equal 450
     expect(Math.round(vp!.y + 50 * vp!.zoom)).toBe(450)
+  })
+
+  it('editAuthorizedCardInDoc edits AI-editable unlocked cards immutably while preserving geometry and permissions', () => {
+    const doc: CanvasDoc = {
+      'x-wb': { version: 1, nextCid: 4, viewport: { x: 10, y: 20, zoom: 1.2 } },
+      nodes: [
+        {
+          id: 'n-auth',
+          type: 'text',
+          x: 120,
+          y: 140,
+          width: 300,
+          height: 160,
+          text: '# 原标题\n\n原正文',
+          'x-wb': {
+            cid: 'C1',
+            title: '原标题',
+            body: '原正文',
+            tag: 'old',
+            colorPreset: 'stone',
+            collapsed: true,
+            aiEditable: true
+          }
+        },
+        {
+          id: 'n-file',
+          type: 'file',
+          file: 'sub/spec.canvas',
+          x: 500,
+          y: 140,
+          width: 240,
+          height: 120,
+          'x-wb': {
+            cid: 'C2',
+            title: '子画布入口',
+            body: '',
+            aiEditable: true,
+            subCanvasReadOnly: true
+          }
+        }
+      ],
+      edges: [{ id: 'e1', fromNode: 'n-auth', toNode: 'n-file', label: 'links' }]
+    }
+    const beforeSnapshot = JSON.stringify(doc)
+
+    const res = editAuthorizedCardInDoc(doc, 'c1', {
+      title: '  更新后标题  ',
+      body: '更新后正文',
+      tag: 'v2',
+      color: 'sage',
+      collapsed: false
+    })
+
+    expect(JSON.stringify(doc)).toBe(beforeSnapshot)
+    expect(res.updatedCard).toEqual({
+      id: 'n-auth',
+      cid: 'C1',
+      title: '更新后标题',
+      color: 'sage'
+    })
+    const edited = res.nextDoc.nodes[0]
+    expect(edited.id).toBe('n-auth')
+    expect(edited.x).toBe(120)
+    expect(edited.y).toBe(140)
+    expect(edited.width).toBe(300)
+    expect(edited.height).toBe(160)
+    expect(edited.text).toBe('# 更新后标题\n\n更新后正文')
+    expect(edited['x-wb']).toEqual({
+      cid: 'C1',
+      title: '更新后标题',
+      body: '更新后正文',
+      tag: 'v2',
+      colorPreset: 'sage',
+      collapsed: false,
+      aiEditable: true
+    })
+    // Other nodes, edges, and doc viewport remain untouched
+    expect(res.nextDoc.nodes[1]).toEqual(doc.nodes[1])
+    expect(res.nextDoc.edges).toEqual(doc.edges)
+    expect(res.nextDoc['x-wb']).toEqual(doc['x-wb'])
+
+    // File/link nodes keep their type & file ref without injecting `text`, and preserve subCanvasReadOnly
+    const fileEdit = editAuthorizedCardInDoc(res.nextDoc, 'C2', { body: '备注补充', tag: '' })
+    const editedFileNode = fileEdit.nextDoc.nodes[1]
+    expect(editedFileNode.type).toBe('file')
+    expect(editedFileNode.file).toBe('sub/spec.canvas')
+    expect(editedFileNode.text).toBeUndefined()
+    expect(editedFileNode['x-wb']?.subCanvasReadOnly).toBe(true)
+    expect(editedFileNode['x-wb']?.aiEditable).toBe(true)
+    expect(editedFileNode['x-wb']?.body).toBe('备注补充')
+    expect(editedFileNode['x-wb']?.tag).toBeUndefined()
+  })
+
+  it('editAuthorizedCardInDoc enforces read-only canvas, AI-editable whitelist, lock, and patch validation', () => {
+    expect(isCanvasReadOnly({ nodes: [], edges: [] })).toBe(false)
+    expect(isCanvasReadOnly({ 'x-wb': { version: 1, nextCid: 1, readOnly: true }, nodes: [], edges: [] })).toBe(true)
+
+    const base: CanvasDoc = {
+      'x-wb': { version: 1, nextCid: 4 },
+      nodes: [
+        {
+          id: 'n-protected',
+          type: 'text',
+          x: 0,
+          y: 0,
+          width: 240,
+          height: 120,
+          'x-wb': { cid: 'C1', title: '受保护卡片' }
+        },
+        {
+          id: 'n-locked',
+          type: 'text',
+          x: 300,
+          y: 0,
+          width: 240,
+          height: 120,
+          'x-wb': { cid: 'C2', title: '锁定卡片', aiEditable: true, locked: true }
+        },
+        {
+          id: 'n-ok',
+          type: 'text',
+          x: 600,
+          y: 0,
+          width: 240,
+          height: 120,
+          'x-wb': { cid: 'C3', title: '可改卡片', aiEditable: true }
+        }
+      ],
+      edges: []
+    }
+
+    expect(() => editAuthorizedCardInDoc(base, 'C1', { title: 'hack' })).toThrow(/protected.*propose/i)
+    expect(() => editAuthorizedCardInDoc(base, 'C2', { title: 'hack' })).toThrow(/locked/i)
+    expect(() => editAuthorizedCardInDoc(base, 'Z99', { title: 'hack' })).toThrow(/not found/i)
+    expect(() => editAuthorizedCardInDoc(base, 'C3', {})).toThrow(/No editable fields/i)
+    expect(() => editAuthorizedCardInDoc(base, 'C3', { color: 'invalid' as never })).toThrow(
+      'Invalid card color'
+    )
+
+    const readOnlyDoc: CanvasDoc = {
+      ...base,
+      'x-wb': { version: 1, nextCid: 4, readOnly: true }
+    }
+    expect(() => editAuthorizedCardInDoc(readOnlyDoc, 'C3', { title: 'hack' })).toThrow(/read-only/i)
   })
 })

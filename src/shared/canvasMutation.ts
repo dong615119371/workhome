@@ -1,5 +1,6 @@
 import {
   allocateNextCid,
+  extractNodeTitleAndBody,
   normalizeCardCid,
   parseCardCid,
   serializeNodeMarkdownText,
@@ -9,7 +10,8 @@ import {
   type CanvasSide,
   type CardColorPreset,
   type EdgeColorPreset,
-  type EdgeStrokePattern
+  type EdgeStrokePattern,
+  type NodeWbExt
 } from './types'
 import {
   computeCanvasBounds,
@@ -311,6 +313,9 @@ export function appendSubgraphToDoc(
   addedEdges: AddedEdgeSummary[]
   skippedEdges: number
 } {
+  if (isCanvasReadOnly(baseDoc)) {
+    throw new Error('Canvas is marked read-only (CLI writes are blocked).')
+  }
   const cards = spec.cards ?? []
   const edges = spec.edges ?? []
   if (cards.length === 0 && edges.length === 0) {
@@ -522,7 +527,8 @@ export function appendSubgraphToDoc(
     'x-wb': {
       version: 1,
       nextCid: computeNextCidCounter(allNodes, baseDoc['x-wb']?.nextCid),
-      ...(baseDoc['x-wb']?.viewport ? { viewport: baseDoc['x-wb'].viewport } : {})
+      ...(baseDoc['x-wb']?.viewport ? { viewport: baseDoc['x-wb'].viewport } : {}),
+      ...(baseDoc['x-wb']?.readOnly !== undefined ? { readOnly: baseDoc['x-wb'].readOnly } : {})
     },
     nodes: allNodes,
     edges: [...prevEdges, ...newEdges]
@@ -536,6 +542,9 @@ export function appendCardToDoc(
   baseDoc: CanvasDoc,
   spec: CardCreateSpec & { near?: string }
 ): { nextDoc: CanvasDoc; card: AddedCardSummary } {
+  if (isCanvasReadOnly(baseDoc)) {
+    throw new Error('Canvas is marked read-only (CLI writes are blocked).')
+  }
   const prevNodes = baseDoc.nodes ?? []
   const title = (spec.title ?? '').trim()
   const body = spec.body ?? ''
@@ -582,5 +591,117 @@ export function appendEdgeToDoc(
     nextDoc: res.nextDoc,
     edge: res.addedEdges[0] ?? null,
     skipped: res.skippedEdges > 0
+  }
+}
+
+export interface CardEditPatch {
+  title?: string
+  body?: string
+  tag?: string
+  color?: CardColorPreset
+  collapsed?: boolean
+}
+
+export interface EditedCardSummary {
+  id: string
+  cid: string
+  title: string
+  color: CardColorPreset
+}
+
+export function isCanvasReadOnly(doc: CanvasDoc): boolean {
+  return doc['x-wb']?.readOnly === true
+}
+
+/**
+ * Update a single pre-authorized (`x-wb.aiEditable === true`, unlocked) card
+ * in-place without mutating `doc`, other cards, edges, or card geometry/IDs.
+ */
+export function editAuthorizedCardInDoc(
+  doc: CanvasDoc,
+  cardRef: string,
+  patch: CardEditPatch
+): { nextDoc: CanvasDoc; updatedCard: EditedCardSummary } {
+  if (isCanvasReadOnly(doc)) {
+    throw new Error('Canvas is read-only; CLI writes are blocked')
+  }
+
+  const target = resolveNodeByRef(doc.nodes ?? [], cardRef)
+  if (!target) {
+    throw new Error(`Card not found: "${cardRef}"`)
+  }
+
+  const targetExt = target['x-wb']
+  const cid = targetExt?.cid || target.id
+  if (targetExt?.aiEditable !== true) {
+    throw new Error(
+      `Card [${cid}] is protected (not marked AI-editable). Use \`workhome canvas propose\` to annotate side-by-side, or ask the user to authorize AI editing on that card.`
+    )
+  }
+  if (targetExt?.locked === true) {
+    throw new Error(`Card [${cid}] is locked and cannot be edited`)
+  }
+
+  const hasUpdates =
+    patch.title !== undefined ||
+    patch.body !== undefined ||
+    patch.tag !== undefined ||
+    patch.color !== undefined ||
+    patch.collapsed !== undefined
+  if (!hasUpdates) {
+    throw new Error(
+      'No editable fields provided; specify at least one of title, body, tag, color, or collapsed'
+    )
+  }
+
+  const nextColor: CardColorPreset =
+    patch.color !== undefined ? validateCardColor(patch.color) : (targetExt?.colorPreset ?? 'none')
+
+  const existing = extractNodeTitleAndBody(target)
+  const nextTitle = patch.title !== undefined ? patch.title.trim() : existing.title
+  const nextBody = patch.body !== undefined ? patch.body : existing.body
+  const nextCollapsed =
+    patch.collapsed !== undefined ? Boolean(patch.collapsed) : Boolean(targetExt?.collapsed)
+  let nextTag = targetExt?.tag
+  if (patch.tag !== undefined) {
+    const trimmedTag = patch.tag.trim()
+    nextTag = trimmedTag || undefined
+  }
+
+  const nextWbExt: NodeWbExt = {
+    ...targetExt,
+    cid: targetExt?.cid ?? target.id,
+    title: nextTitle,
+    body: nextBody,
+    colorPreset: nextColor,
+    collapsed: nextCollapsed
+  }
+  if (nextTag) {
+    nextWbExt.tag = nextTag
+  } else {
+    delete nextWbExt.tag
+  }
+
+  const updatedNode: CanvasNodeRaw = {
+    ...target,
+    ...(target.type === 'text' ? { text: serializeNodeMarkdownText(nextTitle, nextBody) } : {}),
+    'x-wb': nextWbExt
+  }
+
+  const nextDoc: CanvasDoc = {
+    ...doc,
+    ...(doc['x-wb'] ? { 'x-wb': { ...doc['x-wb'] } } : {}),
+    nodes: (doc.nodes ?? []).map((n) => (n.id === target.id ? updatedNode : n)),
+    edges: [...(doc.edges ?? [])]
+  }
+
+  return {
+    nextDoc,
+    updatedCard: {
+      id: target.id,
+      cid,
+      title: nextTitle,
+      color: nextColor
+    }
   }
 }

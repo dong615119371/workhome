@@ -11,12 +11,15 @@ export {
   duplicateCanvasFile,
   ensureWorkspaceReady,
   getCompiledMarkdownPath,
+  getWorkspaceCanvasesDir,
   listCompiledSnapshots,
   listWorkspaceCanvases,
   loadSubCanvasBundle,
+  migrateRootCanvasesToWorkbench,
   readCanvasFile,
   renameCanvasFile,
   saveCanvasFile,
+  searchWorkspaceCards,
   syncLiveCompiledMarkdown,
   writeCompiledMarkdown,
   type CompiledMarkdownVariant
@@ -25,8 +28,10 @@ export {
   createWorkspaceFile,
   createWorkspaceFolder,
   listWorkspaceDir,
+  readExternalImageDataUrl,
   readWorkspaceFile,
   renameWorkspaceEntry,
+  savePastedImageToAssets,
   saveWorkspaceTextFile,
   searchWorkspaceFiles
 } from './workspaceFiles'

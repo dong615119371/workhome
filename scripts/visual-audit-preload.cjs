@@ -39,9 +39,6 @@ function seedInitialState() {
       terminalColorScheme: 'campbell',
       terminalRightClickMode: 'menu',
       terminalShell: '',
-      // Force the floating composer orb on so screenshot 06 always exists.
-      terminalComposerEnabled: true,
-      terminalComposerSendKey: 'ctrl-enter',
       feedScopeMode: 'full',
       maxBodyChars: 1200,
       injectionTemplateId: 'generic',
@@ -53,8 +50,6 @@ function seedInitialState() {
     localStorage.setItem('wb-sidebar-open', 'true')
     localStorage.setItem('wb-rightdock-open', 'true')
     localStorage.setItem('wb-rightdock-max', 'false')
-    // Reset the draggable composer position so it sits at its default corner.
-    localStorage.removeItem('wb-terminal-composer-pos-v1')
   } catch {
     // Storage can be unavailable very early; the mocks still make the app boot.
   }
@@ -237,14 +232,16 @@ const CANVAS_SUMMARIES = [
     fileName: 'architecture.canvas',
     fullPath: ARCHITECTURE_PATH,
     updatedAt: Date.parse('2026-01-08T10:00:00Z'),
-    nodeCount: ARCHITECTURE_DOC.nodes.length
+    nodeCount: ARCHITECTURE_DOC.nodes.length,
+    linkedCanvasFiles: ['sub-module.canvas']
   },
   {
     name: 'sub-module',
     fileName: 'sub-module.canvas',
     fullPath: SUB_MODULE_PATH,
     updatedAt: Date.parse('2026-01-08T10:05:00Z'),
-    nodeCount: SUB_MODULE_DOC.nodes.length
+    nodeCount: SUB_MODULE_DOC.nodes.length,
+    linkedCanvasFiles: []
   }
 ]
 
@@ -304,6 +301,10 @@ const mockApi = {
     folderPath: WORKSPACE_FOLDER,
     canvases: CANVAS_SUMMARIES.map((c) => ({ ...c }))
   }),
+  openWorkspaceFolder: async (folderPath) => ({
+    folderPath: folderPath || WORKSPACE_FOLDER,
+    canvases: CANVAS_SUMMARIES.map((c) => ({ ...c }))
+  }),
   setActiveCanvas: async () => undefined,
   listCanvases: async () => ({
     folderPath: WORKSPACE_FOLDER,
@@ -346,10 +347,21 @@ const mockApi = {
 
   listWorkspaceDir: async () => [],
   searchWorkspaceFiles: async () => [],
+  searchWorkspaceCards: async () => [],
+  savePastedImage: async () => ({
+    fullPath: `${WORKSPACE_FOLDER}\\.workbench\\assets\\paste-mock.png`,
+    relPath: '.workbench/assets/paste-mock.png',
+    mimeType: 'image/png',
+    size: 64
+  }),
   readWorkspaceFile: async (_workspaceFolder, targetPath) => emptyContent(targetPath),
   getLocalPreviewUrl: async () => 'http://127.0.0.1:0/',
   showInFolder: async () => undefined,
   openWithSystem: async () => '',
+  openLinkedFile: async () => '',
+  getPathForFile: () => '',
+  pickCanvasFiles: async () => [],
+  readImagePreview: async () => null,
   listCompiledSnapshots: async () => [],
   getGitSummary: async () => ({ isRepo: false, branch: '', changedFiles: [] }),
   getGitFileDiff: async () => '',
@@ -373,7 +385,7 @@ const mockApi = {
   // App / updater
   getAppMeta: async () => ({
     name: 'Workhome',
-    version: '0.4.5',
+    version: '0.4.6',
     isPackaged: false,
     platform: 'win32',
     arch: 'x64',
@@ -381,17 +393,17 @@ const mockApi = {
   }),
   checkForUpdates: async () => ({
     status: 'up-to-date',
-    currentVersion: '0.4.5',
+    currentVersion: '0.4.6',
     repoSlug: 'dong615119371/workhome',
     checkedAt: Date.now()
   }),
   downloadUpdate: async (release) => ({
     status: 'downloaded',
-    version: (release && release.version) || '0.4.5',
+    version: (release && release.version) || '0.4.6',
     receivedBytes: 1024,
     totalBytes: 1024,
     percent: 100,
-    filePath: `${WORKSPACE_FOLDER}\\updates\\workhome-0.4.5.zip`
+    filePath: `${WORKSPACE_FOLDER}\\updates\\workhome-0.4.6.zip`
   }),
   applyDownloadedUpdate: async () => ({
     ok: true,

@@ -3,7 +3,6 @@ import { createCanvasSlice } from './slices/canvasSlice'
 import { createDockSlice } from './slices/dockSlice'
 import { createUiSettingsSlice } from './slices/uiSettingsSlice'
 import { createWorkspaceSlice } from './slices/workspaceSlice'
-import { useTerminalDraftStore } from './terminalDraftStore'
 import type { SaveController, WorkbenchState } from './types'
 
 export { flowToRawDoc, rawDocToFlow } from './canvasCodec'
@@ -47,12 +46,3 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get, api) => {
     ...createUiSettingsSlice(set, get, api)
   }
 })
-
-// Boot reconciliation: drop sessionStorage drafts/history for terminal tabs
-// that no longer exist in the freshly created store.
-useTerminalDraftStore.getState().reconcileTabs(
-  useWorkbenchStore
-    .getState()
-    .rightTabs.filter((tab) => tab.type === 'terminal')
-    .map((tab) => tab.id)
-)

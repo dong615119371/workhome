@@ -22,11 +22,15 @@
     "src/cli/**/*",
     "src/preload/**/*",
     "src/shared/**/*",
+    "src/renderer/src/lib/canvasSelection.ts",
+    "src/renderer/src/lib/canvasTree.ts",
     "src/renderer/src/lib/compileFeed.ts",
     "src/renderer/src/lib/storage.ts",
     "src/renderer/src/lib/terminalFocus.ts",
+    "src/renderer/src/lib/terminalImeGuard.ts",
+    "src/renderer/src/lib/terminalSearch.ts",
+    "src/renderer/src/lib/terminalTabTitle.ts",
     "src/renderer/src/store/canvasCodec.ts",
-    "src/renderer/src/store/terminalDraftStore.ts",
     "src/renderer/src/store/types.ts",
     "tests/**/*"
   ]

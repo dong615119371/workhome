@@ -188,7 +188,7 @@ describe('canvasCodec', () => {
     expect(roundTripped.nodes[1].data.rawUrl).toBe('https://example.com')
   })
 
-  it('filters group nodes, drops dangling edges, and deduplicates invalid or conflicting CIDs', () => {
+  it('round-trips group nodes behind cards, drops group/dangling edges, and deduplicates invalid or conflicting CIDs', () => {
     const raw: CanvasDoc = {
       nodes: [
         { id: 'g1', type: 'group', x: 0, y: 0, width: 400, height: 400, label: '分组' },
@@ -204,16 +204,31 @@ describe('canvasCodec', () => {
     }
 
     const { nodes, edges, nextCid } = rawDocToFlow(raw)
-    expect(nodes.map((n) => n.id)).toEqual(['n1', 'n2', 'n3'])
+    expect(nodes.map((n) => n.id)).toEqual(['g1', 'n1', 'n2', 'n3'])
+    expect(nodes[0].type).toBe('group')
+    expect(nodes[0].zIndex).toBe(-1)
+    expect(nodes[0].data.title).toBe('分组')
+    expect(nodes[0].data.cid).toBe('')
     // Minimum card dimensions enforced
-    expect(nodes[0].width).toBe(180)
-    expect(nodes[0].height).toBe(88)
-    // Unique normalized CIDs allocated
-    const cids = nodes.map((n) => n.data.cid)
+    expect(nodes[1].width).toBe(180)
+    expect(nodes[1].height).toBe(88)
+    // Unique normalized CIDs allocated for non-group cards
+    const cids = nodes.slice(1).map((n) => n.data.cid)
     expect(cids[0]).toBe('C2')
     expect(new Set(cids).size).toBe(3)
     expect(nextCid).toBeGreaterThanOrEqual(4)
     expect(edges.map((e) => e.id)).toEqual(['e-valid'])
+
+    const saved = flowToRawDoc(nodes, edges, nextCid)
+    expect(saved.nodes[0]).toMatchObject({
+      id: 'g1',
+      type: 'group',
+      label: '分组',
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 400
+    })
   })
 
   it('maps legacy edge kind labels when label is empty and omits default x-wb edge metadata on save', () => {
@@ -261,5 +276,51 @@ describe('canvasCodec', () => {
     expect(snap.nodes[0].data.title).toBe('标题')
     expect(snap.nodes[0].data.autoFocusTitle).toBe(false)
     expect(snap.edges[0].data?.isNew).toBe(false)
+  })
+
+  it('round-trips card aiEditable/locked/subCanvasReadOnly flags and canvas readOnly state', () => {
+    const raw: CanvasDoc = {
+      'x-wb': { version: 1, nextCid: 3, readOnly: true },
+      nodes: [
+        {
+          id: 'n1',
+          type: 'text',
+          x: 0,
+          y: 0,
+          width: 260,
+          height: 120,
+          text: '# Editable card',
+          'x-wb': { cid: 'A1', title: 'Editable card', aiEditable: true }
+        },
+        {
+          id: 'n2',
+          type: 'file',
+          file: 'spec.canvas',
+          x: 320,
+          y: 0,
+          width: 260,
+          height: 120,
+          'x-wb': { cid: 'A2', title: 'Spec', locked: true, subCanvasReadOnly: true }
+        }
+      ],
+      edges: []
+    }
+
+    const flow = rawDocToFlow(raw)
+    expect(flow.readOnly).toBe(true)
+    expect(flow.nodes[0].data.aiEditable).toBe(true)
+    expect(flow.nodes[0].draggable).toBe(true)
+    expect(flow.nodes[0].deletable).toBe(true)
+    expect(flow.nodes[1].data.locked).toBe(true)
+    expect(flow.nodes[1].data.subCanvasReadOnly).toBe(true)
+    expect(flow.nodes[1].draggable).toBe(false)
+    expect(flow.nodes[1].deletable).toBe(false)
+
+    const saved = flowToRawDoc(flow.nodes, flow.edges, flow.nextCid, { readOnly: flow.readOnly })
+    expect(saved['x-wb']?.readOnly).toBe(true)
+    expect(saved.nodes[0]['x-wb']?.aiEditable).toBe(true)
+    expect(saved.nodes[0]['x-wb']?.locked).toBeUndefined()
+    expect(saved.nodes[1]['x-wb']?.locked).toBe(true)
+    expect(saved.nodes[1]['x-wb']?.subCanvasReadOnly).toBe(true)
   })
 })

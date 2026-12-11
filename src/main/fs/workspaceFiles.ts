@@ -1,7 +1,10 @@
+import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
-import type { WorkspaceFileContent, WorkspaceFileEntry } from '@shared/types'
+import type { SavedAssetResult, WorkspaceFileContent, WorkspaceFileEntry } from '@shared/types'
+import { isImageFilePath } from '@shared/types'
 import { assertInsideWorkspace, atomicWriteFileSync, sanitizeEntryName } from './pathGuard'
+import { ensureWorkbenchGitignore } from './sessionState'
 
 const IGNORED_DIRS = new Set([
   'node_modules',
@@ -23,7 +26,9 @@ const IMAGE_MIME: Record<string, string> = {
   '.webp': 'image/webp',
   '.gif': 'image/gif',
   '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon'
+  '.bmp': 'image/bmp',
+  '.ico': 'image/x-icon',
+  '.avif': 'image/avif'
 }
 
 export function listWorkspaceDir(
@@ -200,6 +205,59 @@ export function readWorkspaceFile(
   }
 }
 
+/**
+ * Read an image file anywhere on disk as a data URL for preview purposes.
+ *
+ * This intentionally bypasses the workspace path guard (users link images
+ * from outside the workspace), but is strictly read-only, image-extension
+ * gated, and capped at 8 MB to avoid OOM-ing the renderer.
+ */
+export function readExternalImageDataUrl(
+  targetPath: string
+): { dataUrl: string; size: number } | null {
+  if (typeof targetPath !== 'string') return null
+  const trimmed = targetPath.trim()
+  if (!trimmed) return null
+  const baseSegment = trimmed.split(/[\\/]/).pop() ?? ''
+  if (baseSegment.includes(':') || /[. ]$/.test(baseSegment)) return null
+
+  let fd: number | null = null
+  try {
+    // Resolve symlinks/junctions FIRST so `x.png -> secret.txt` cannot bypass the image gate.
+    const realPath = fs.realpathSync(trimmed)
+    if (!isImageFilePath(realPath)) return null
+    const ext = path.extname(realPath).toLowerCase()
+    const mime = IMAGE_MIME[ext]
+    if (!mime) return null
+
+    const MAX_IMAGE_BYTES = 8 * 1024 * 1024
+    fd = fs.openSync(realPath, 'r')
+    const stat = fs.fstatSync(fd)
+    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_IMAGE_BYTES) return null
+
+    const buf = Buffer.allocUnsafe(stat.size)
+    let offset = 0
+    while (offset < stat.size) {
+      const read = fs.readSync(fd, buf, offset, stat.size - offset, offset)
+      if (read <= 0) break
+      offset += read
+    }
+    if (offset === 0) return null
+    const finalBuf = offset === stat.size ? buf : buf.subarray(0, offset)
+    return { dataUrl: `data:${mime};base64,${finalBuf.toString('base64')}`, size: offset }
+  } catch {
+    return null
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd)
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
 export function createWorkspaceFile(
   workspaceFolder: string,
   parentDir: string | undefined,
@@ -291,4 +349,79 @@ export function saveWorkspaceTextFile(
 ): void {
   const safePath = assertInsideWorkspace(workspaceFolder, targetPath)
   atomicWriteFileSync(safePath, content)
+}
+
+const PASTED_IMAGE_EXT: Record<string, string> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'image/bmp': '.bmp'
+}
+
+const MAX_PASTED_IMAGE_BYTES = 16 * 1024 * 1024
+
+export function savePastedImageToAssets(
+  workspaceFolder: string,
+  base64Data: string,
+  mimeType: string
+): SavedAssetResult {
+  const normalizedMime = typeof mimeType === 'string' ? mimeType.trim().toLowerCase().split(';')[0].trim() : ''
+  const ext = PASTED_IMAGE_EXT[normalizedMime]
+  if (!ext) {
+    throw new Error(`Unsupported image MIME type: ${mimeType || '(empty)'}`)
+  }
+
+  const trimmed = typeof base64Data === 'string' ? base64Data.trim() : ''
+  const rawBase64 = trimmed.replace(/^data:[^;]*;base64,/i, '').replace(/\s+/g, '')
+  if (!rawBase64) {
+    throw new Error('Pasted image data is empty')
+  }
+
+  const buf = Buffer.from(rawBase64, 'base64')
+  if (buf.length === 0) {
+    throw new Error('Pasted image data is empty')
+  }
+  if (buf.length > MAX_PASTED_IMAGE_BYTES) {
+    throw new Error(`Pasted image exceeds 16 MB limit (${buf.length} bytes)`)
+  }
+
+  const assetsDir = assertInsideWorkspace(
+    workspaceFolder,
+    path.join(workspaceFolder, '.workbench', 'assets')
+  )
+  fs.mkdirSync(assetsDir, { recursive: true })
+  ensureWorkbenchGitignore(workspaceFolder)
+
+  const now = new Date()
+  const pad2 = (n: number): string => String(n).padStart(2, '0')
+  const stamp =
+    `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}-` +
+    `${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`
+
+  let fullPath = ''
+  for (let attempt = 0; attempt < 32; attempt++) {
+    const hex = crypto.randomBytes(6).toString('hex')
+    const fileName = `paste-${stamp}-${hex}${ext}`
+    const candidate = assertInsideWorkspace(workspaceFolder, path.join(assetsDir, fileName))
+    try {
+      fs.writeFileSync(candidate, buf, { flag: 'wx' })
+      fullPath = candidate
+      break
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') continue
+      throw err
+    }
+  }
+  if (!fullPath) {
+    throw new Error('Failed to allocate unique filename for pasted image')
+  }
+
+  return {
+    fullPath,
+    relPath: path.relative(workspaceFolder, fullPath).replace(/\\/g, '/'),
+    mimeType: normalizedMime,
+    size: buf.length
+  }
 }

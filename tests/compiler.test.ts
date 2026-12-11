@@ -728,6 +728,203 @@ describe('compileCanvasToMarkdown', () => {
   })
 })
 
+describe('linked external documents & images', () => {
+  const BASE_DIR = 'D:\\Projects\\demo'
+
+  const fileCard = (
+    id: string,
+    cid: string,
+    title: string,
+    file: string,
+    body = ''
+  ): CanvasDoc['nodes'][number] => ({
+    id,
+    type: 'file',
+    file,
+    x: 0,
+    y: 0,
+    width: 200,
+    height: 100,
+    'x-wb': { cid, title, body }
+  })
+
+  it('resolves a relative document link into an absolute path in tree mode', () => {
+    const doc: CanvasDoc = {
+      nodes: [
+        fileCard('n1', 'A1', 'Spec card', 'docs/spec.md', 'read me'),
+        { id: 'n2', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A2', title: 'Plain' } }
+      ],
+      edges: [{ id: 'e1', fromNode: 'n1', toNode: 'n2', label: 'child' }]
+    }
+
+    const res = compileCanvasToMarkdown(doc, { canvasName: 'Docs', baseDir: BASE_DIR })
+    expect(res.topology).toBe('tree')
+    expect(res.markdown).toContain(
+      '- [A1] Spec card: read me\n  [File: D:\\Projects\\demo\\docs\\spec.md]'
+    )
+    expect(res.markdown).not.toContain('[Sub: docs/spec.md]')
+  })
+
+  it('marks absolute image links with the Image label', () => {
+    const doc: CanvasDoc = {
+      nodes: [
+        fileCard('n1', 'A1', 'Screenshot', 'C:\\Users\\lenovo\\Desktop\\shot.png', 'shot body')
+      ],
+      edges: []
+    }
+
+    const res = compileCanvasToMarkdown(doc, { canvasName: 'Media', baseDir: BASE_DIR })
+    expect(res.markdown).toContain('[Image: C:\\Users\\lenovo\\Desktop\\shot.png]')
+    expect(res.markdown).not.toContain('[File: C:\\Users\\lenovo\\Desktop\\shot.png]')
+    // Absolute refs are not re-joined onto baseDir
+    expect(res.markdown).not.toContain('D:\\Projects\\demo\\C:\\')
+  })
+
+  it('renders linked documents in DAG card sections', () => {
+    const doc: CanvasDoc = {
+      nodes: [
+        { id: 'n1', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A1', title: 'Root', body: 'root body' } },
+        fileCard('n2', 'B1', 'Left', 'docs/left.md', 'left body'),
+        { id: 'n3', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C1', title: 'Join', body: 'join body' } }
+      ],
+      edges: [
+        { id: 'e1', fromNode: 'n1', toNode: 'n2', label: 'p' },
+        { id: 'e2', fromNode: 'n1', toNode: 'n3', label: 'p' },
+        { id: 'e3', fromNode: 'n2', toNode: 'n3', label: 'j' }
+      ]
+    }
+
+    const res = compileCanvasToMarkdown(doc, { canvasName: 'Dag', baseDir: BASE_DIR })
+    expect(res.topology).toBe('dag')
+    expect(res.markdown).toContain(
+      '### [B1] Left\nleft body\n[File: D:\\Projects\\demo\\docs\\left.md]\n'
+    )
+  })
+
+  it('renders linked documents in the unconnected section', () => {
+    const doc: CanvasDoc = {
+      nodes: [
+        fileCard('n1', 'A1', 'Lone doc', 'docs/lonely.md'),
+        fileCard('n2', 'B1', 'Lone image', 'C:\\Users\\lenovo\\Desktop\\pic.png')
+      ],
+      edges: []
+    }
+
+    const res = compileCanvasToMarkdown(doc, { canvasName: 'Iso', baseDir: BASE_DIR })
+    expect(res.markdown).toContain(
+      '## Unconnected\n- [A1] Lone doc\n  [File: D:\\Projects\\demo\\docs\\lonely.md]'
+    )
+    expect(res.markdown).toContain('- [B1] Lone image\n  [Image: C:\\Users\\lenovo\\Desktop\\pic.png]')
+  })
+
+  it('detects added / updated / removed linked documents in incremental diffs', () => {
+    const before: CanvasDoc = {
+      nodes: [fileCard('n1', 'A1', 'Doc card', 'docs/old.md', 'body')],
+      edges: []
+    }
+
+    const unchanged = compileCanvasDiffToMarkdown(before, before, {
+      canvasName: 'Diff',
+      baseDir: BASE_DIR
+    })
+    expect(unchanged.hasChanges).toBe(false)
+
+    const after: CanvasDoc = {
+      nodes: [fileCard('n1', 'A1', 'Doc card', 'docs/new.md', 'body')],
+      edges: []
+    }
+    const res = compileCanvasDiffToMarkdown(before, after, { canvasName: 'Diff', baseDir: BASE_DIR })
+    expect(res.hasChanges).toBe(true)
+    expect(res.updatedCount).toBe(1)
+    expect(res.markdown).toContain('## Updated Cards')
+    expect(res.markdown).toContain(
+      '### [A1] Doc card\nbody\n[File: D:\\Projects\\demo\\docs\\new.md]'
+    )
+    expect(res.markdown).not.toContain('[File: D:\\Projects\\demo\\docs\\old.md]')
+
+    // Adding a document link to a plain card is also an update
+    const plain: CanvasDoc = {
+      nodes: [
+        { id: 'n1', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A1', title: 'Plain', body: 'body' } }
+      ],
+      edges: []
+    }
+    const linked: CanvasDoc = {
+      nodes: [fileCard('n1', 'A1', 'Plain', 'docs/spec.md', 'body')],
+      edges: []
+    }
+    const linkedRes = compileCanvasDiffToMarkdown(plain, linked, {
+      canvasName: 'Diff',
+      baseDir: BASE_DIR
+    })
+    expect(linkedRes.hasChanges).toBe(true)
+    expect(linkedRes.updatedCount).toBe(1)
+    expect(linkedRes.markdown).toContain('[File: D:\\Projects\\demo\\docs\\spec.md]')
+
+    // Newly added card carrying a document link renders the marker too
+    const addedRes = compileCanvasDiffToMarkdown(plain, { nodes: [...plain.nodes, fileCard('n2', 'B1', 'New', 'docs/new.md')], edges: [] }, {
+      canvasName: 'Diff',
+      baseDir: BASE_DIR
+    })
+    expect(addedRes.addedCount).toBe(1)
+    expect(addedRes.markdown).toContain('## Added Cards')
+    expect(addedRes.markdown).toContain('[File: D:\\Projects\\demo\\docs\\new.md]')
+  })
+
+  it('sanitizes ] and newlines inside linked document paths', () => {
+    const doc: CanvasDoc = {
+      nodes: [fileCard('n1', 'A1', 'Evil', 'docs/evil].md\r\nsecond')],
+      edges: []
+    }
+
+    const res = compileCanvasToMarkdown(doc, { canvasName: 'Sanitize', baseDir: BASE_DIR })
+    expect(res.markdown).toContain('[File: D:\\Projects\\demo\\docs\\evil.md second]')
+    expect(res.markdown).not.toContain('evil]')
+  })
+
+  it('renders linked documents inside expanded sub-canvases', () => {
+    const rootDoc: CanvasDoc = {
+      nodes: [
+        { id: 'r1', type: 'file', file: 'child.canvas', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A1', title: 'Child' } }
+      ],
+      edges: []
+    }
+    const childDoc: CanvasDoc = {
+      nodes: [fileCard('c1', 'C1', 'Nested doc', 'docs/nested.md')],
+      edges: []
+    }
+    const bundle: SubCanvasBundle = {
+      rootKey: 'root.canvas',
+      entries: {
+        'child.canvas': { key: 'child.canvas', name: 'child', relName: 'child', doc: childDoc }
+      },
+      refMap: { 'root.canvas::child.canvas': 'child.canvas' }
+    }
+
+    const res = compileCanvasToMarkdown(rootDoc, {
+      canvasName: 'Root',
+      subCanvases: bundle,
+      baseDir: BASE_DIR
+    })
+    expect(res.markdown).toContain('### Sub1: child')
+    expect(res.markdown).toContain('[File: D:\\Projects\\demo\\docs\\nested.md]')
+  })
+
+  it('leaves .canvas sub-canvas markers untouched', () => {
+    const doc: CanvasDoc = {
+      nodes: [
+        { id: 'n1', type: 'file', file: 'sub/child.canvas', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A1', title: 'Child canvas' } }
+      ],
+      edges: []
+    }
+
+    const res = compileCanvasToMarkdown(doc, { canvasName: 'Subs', baseDir: BASE_DIR })
+    expect(res.markdown).toContain('[Sub: sub/child]')
+    expect(res.markdown).not.toContain('[File:')
+    expect(res.markdown).not.toContain('[Image:')
+  })
+})
+
 describe('compileCanvasDiffToMarkdown', () => {
   const card = (
     id: string,
@@ -1089,5 +1286,258 @@ describe('compileCanvasDiffToMarkdown', () => {
     })
     expect(withoutLink.hasChanges).toBe(false)
     expect(withoutLink.markdown).toContain('(no changes since last feed)')
+  })
+
+  it('annotates [editable] cards across tree, unconnected, DAG, and diff without breaking inline body', () => {
+    const treeDoc: CanvasDoc = {
+      nodes: [
+        {
+          id: 'n1',
+          type: 'text',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': { cid: 'A1', title: 'Root', body: 'inline text', tag: 'p0', aiEditable: true }
+        },
+        {
+          id: 'n2',
+          type: 'text',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': { cid: 'A2', title: 'Colon：', body: 'next', aiEditable: true }
+        },
+        {
+          id: 'n3',
+          type: 'text',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': { cid: 'Q1', title: 'Lone', body: 'line1\nline2', aiEditable: true }
+        },
+        {
+          id: 'n4',
+          type: 'text',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': { cid: 'Q2', title: 'Plain lone', body: 'short' }
+        }
+      ],
+      edges: [{ id: 'e1', fromNode: 'n1', toNode: 'n2', label: 'rel' }]
+    }
+    const treeRes = compileCanvasToMarkdown(treeDoc, { canvasName: 'EditableTree' })
+    expect(treeRes.markdown).toContain('- [A1] Root: inline text #p0 [editable]')
+    expect(treeRes.markdown).toContain('  - (rel) [A2] Colon： next [editable]')
+    expect(treeRes.markdown).not.toContain('Colon： [editable]:')
+    expect(treeRes.markdown).toContain('## Unconnected\n- [Q1] Lone [editable]\n  line1\n  line2')
+    expect(treeRes.markdown).toContain('- [Q2] Plain lone: short\n')
+    expect(treeRes.markdown).not.toContain('Plain lone: short [editable]')
+
+    const dagDoc: CanvasDoc = {
+      nodes: [
+        { id: 'd1', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'A1', title: 'Start' } },
+        { id: 'd2', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'B1', title: 'Left', tag: 'api', aiEditable: true, body: 'b1' } },
+        { id: 'd3', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'B2', title: 'Right', body: 'b2' } },
+        { id: 'd4', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C1', title: 'End' } }
+      ],
+      edges: [
+        { id: 'e1', fromNode: 'd1', toNode: 'd2' },
+        { id: 'e2', fromNode: 'd1', toNode: 'd3' },
+        { id: 'e3', fromNode: 'd2', toNode: 'd4' },
+        { id: 'e4', fromNode: 'd3', toNode: 'd4' }
+      ]
+    }
+    const dagRes = compileCanvasToMarkdown(dagDoc, { canvasName: 'EditableDag' })
+    expect(dagRes.markdown).toContain('### [B1] Left #api [editable]\nb1')
+    expect(dagRes.markdown).toContain('### [B2] Right\nb2')
+    expect(dagRes.markdown).not.toContain('Right [editable]')
+
+    // Diff detects permission toggles (aiEditable / subCanvasReadOnly) via cardDigest
+    const beforePerm: CanvasDoc = {
+      nodes: [
+        { id: 'p1', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C1', title: 'Card', body: 'same' } },
+        { id: 'p2', type: 'file', file: 'sub.canvas', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C2', title: 'Sub' } }
+      ],
+      edges: []
+    }
+    const afterPerm: CanvasDoc = {
+      nodes: [
+        { id: 'p1', type: 'text', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C1', title: 'Card', body: 'same', aiEditable: true } },
+        { id: 'p2', type: 'file', file: 'sub.canvas', x: 0, y: 0, width: 200, height: 100, 'x-wb': { cid: 'C2', title: 'Sub', subCanvasReadOnly: true } }
+      ],
+      edges: []
+    }
+    const permDiff = compileCanvasDiffToMarkdown(beforePerm, afterPerm, { canvasName: 'PermDiff' })
+    expect(permDiff.hasChanges).toBe(true)
+    expect(permDiff.updatedCount).toBe(2)
+    expect(permDiff.markdown).toContain('### [C1] Card [editable]\nsame')
+    expect(permDiff.markdown).toContain('### [C2] Sub\n[Sub: sub (read-only)]')
+  })
+
+  it('emits root read-only notice, sub-canvas (read-only) badges/headings, and never inherits aiEditable into sub-canvases', () => {
+    const rootDoc: CanvasDoc = {
+      'x-wb': { version: 1, nextCid: 3, readOnly: true },
+      nodes: [
+        {
+          id: 'r1',
+          type: 'file',
+          file: 'portal-ro.canvas',
+          x: 0,
+          y: 0,
+          width: 240,
+          height: 120,
+          'x-wb': { cid: 'C1', title: 'Portal RO', aiEditable: true, subCanvasReadOnly: true }
+        },
+        {
+          id: 'r2',
+          type: 'file',
+          file: 'doc-ro.canvas',
+          x: 300,
+          y: 0,
+          width: 240,
+          height: 120,
+          'x-wb': { cid: 'C2', title: 'Doc RO' }
+        }
+      ],
+      edges: []
+    }
+    const portalRoSub: CanvasDoc = {
+      nodes: [
+        {
+          id: 's1',
+          type: 'text',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': { cid: 'A1', title: 'Child uneditable', body: 'must not inherit' }
+        },
+        {
+          id: 's2',
+          type: 'text',
+          x: 240,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': { cid: 'A2', title: 'Child own editable', aiEditable: true }
+        }
+      ],
+      edges: []
+    }
+    const docRoSub: CanvasDoc = {
+      'x-wb': { version: 1, nextCid: 2, readOnly: true },
+      nodes: [
+        {
+          id: 'd1',
+          type: 'text',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          'x-wb': { cid: 'B1', title: 'Frozen child' }
+        }
+      ],
+      edges: []
+    }
+    const bundle: SubCanvasBundle = {
+      rootKey: 'root.canvas',
+      entries: {
+        'portal-ro.canvas': { key: 'portal-ro.canvas', name: 'portal-ro', relName: 'portal-ro', doc: portalRoSub },
+        'doc-ro.canvas': { key: 'doc-ro.canvas', name: 'doc-ro', relName: 'doc-ro', doc: docRoSub }
+      },
+      refMap: {
+        'root.canvas::portal-ro.canvas': 'portal-ro.canvas',
+        'root.canvas::doc-ro.canvas': 'doc-ro.canvas'
+      }
+    }
+
+    const res = compileCanvasToMarkdown(rootDoc, {
+      canvasName: 'RootRO',
+      mode: 'verbose',
+      subCanvases: bundle
+    })
+
+    // Root read-only notice appears right under the canvas heading (concise + verbose)
+    expect(res.markdown).toContain('# RootRO\n> Read-only canvas (CLI writes blocked).\n> 2 cards')
+    // Only ONE root read-only notice (sub-canvases use (read-only) badges/headings instead)
+    expect(res.markdown.match(/> Read-only canvas \(CLI writes blocked\)\./g)?.length).toBe(1)
+
+    // Portal card has [editable], and both portal-flag & child-doc read-only annotate badge + ### Sub heading
+    expect(res.markdown).toContain('- [C1] Portal RO [editable]\n  [Sub1: portal-ro (read-only)]')
+    expect(res.markdown).toContain('### Sub1: portal-ro (read-only)')
+    expect(res.markdown).toContain('- [C2] Doc RO\n  [Sub2: doc-ro (read-only)]')
+    expect(res.markdown).toContain('### Sub2: doc-ro (read-only)')
+
+    // aiEditable NEVER inherits from C1 portal into portal-ro child cards
+    expect(res.markdown).toContain('- [A1] Child uneditable: must not inherit\n')
+    expect(res.markdown).not.toContain('Child uneditable: must not inherit [editable]')
+    expect(res.markdown).toContain('- [A2] Child own editable [editable]')
+  })
+
+  it('excludes group frames as cards, associates cards with smallest enclosing group, and ignores group-only diffs', () => {
+    const doc: CanvasDoc = {
+      nodes: [
+        // Outer & nested inner group frames
+        { id: 'g-outer', type: 'group', label: 'Backend [Core]', x: 0, y: 0, width: 900, height: 600 },
+        { id: 'g-inner', type: 'group', label: 'Auth\nService', x: 40, y: 40, width: 360, height: 260 },
+        { id: 'g-empty', type: 'group', label: '   ', x: 0, y: 0, width: 999, height: 999 },
+        // Tree cards: A1 inside inner group, A2 inside outer group only
+        { id: 'n1', type: 'text', x: 80, y: 80, width: 200, height: 100, 'x-wb': { cid: 'A1', title: 'Login', body: 'JWT' } },
+        { id: 'n2', type: 'text', x: 500, y: 80, width: 200, height: 100, 'x-wb': { cid: 'A2', title: 'Session', body: 'Redis' } },
+        // Unconnected cards: U1 inside outer group, U2 outside all groups
+        { id: 'u1', type: 'text', x: 500, y: 350, width: 200, height: 100, 'x-wb': { cid: 'U1', title: 'Metrics' } },
+        { id: 'u2', type: 'text', x: 1100, y: 100, width: 200, height: 100, 'x-wb': { cid: 'U2', title: 'External Note' } }
+      ],
+      edges: [{ id: 'e1', fromNode: 'n1', toNode: 'n2', label: 'issues' }]
+    }
+
+    const treeRes = compileCanvasToMarkdown(doc, { canvasName: 'GroupedTree' })
+    expect(treeRes.cardCount).toBe(4)
+    expect(treeRes.isolatedCount).toBe(2)
+    expect(treeRes.markdown).not.toContain('g-outer')
+    expect(treeRes.markdown).not.toContain('g-inner')
+    expect(treeRes.markdown).toContain('- [A1] Login: JWT [Group: Auth Service]')
+    expect(treeRes.markdown).toContain('  - (issues) [A2] Session: Redis [Group: Backend [Core]')
+    expect(treeRes.markdown).toContain('## Unconnected\n- [U2] External Note\n\n### Group: Backend [Core\n- [U1] Metrics')
+
+    // DAG mode also annotates card headings with [Group: ...] and excludes group nodes
+    const dagDoc: CanvasDoc = {
+      nodes: [
+        { id: 'g1', type: 'group', label: 'Pipeline', x: 0, y: 0, width: 700, height: 400 },
+        { id: 'd1', type: 'text', x: 40, y: 100, width: 180, height: 90, 'x-wb': { cid: 'B1', title: 'Ingest' } },
+        { id: 'd2', type: 'text', x: 260, y: 40, width: 180, height: 90, 'x-wb': { cid: 'B2', title: 'Parse' } },
+        { id: 'd3', type: 'text', x: 260, y: 200, width: 180, height: 90, 'x-wb': { cid: 'B3', title: 'Validate' } },
+        { id: 'd4', type: 'text', x: 480, y: 100, width: 180, height: 90, 'x-wb': { cid: 'B4', title: 'Store' } }
+      ],
+      edges: [
+        { id: 'e1', fromNode: 'd1', toNode: 'd2' },
+        { id: 'e2', fromNode: 'd1', toNode: 'd3' },
+        { id: 'e3', fromNode: 'd2', toNode: 'd4' },
+        { id: 'e4', fromNode: 'd3', toNode: 'd4' }
+      ]
+    }
+    const dagRes = compileCanvasToMarkdown(dagDoc, { canvasName: 'GroupedDag' })
+    expect(dagRes.topology).toBe('dag')
+    expect(dagRes.cardCount).toBe(4)
+    expect(dagRes.markdown).toContain('### [B1] Ingest [Group: Pipeline]')
+    expect(dagRes.markdown).toContain('### [B4] Store [Group: Pipeline]')
+
+    // Moving/resizing only the group frame produces no semantic diff
+    const movedGroupDoc: CanvasDoc = {
+      ...doc,
+      nodes: doc.nodes.map((n) =>
+        n.id === 'g-inner' ? { ...n, x: 50, y: 50, width: 320, height: 220 } : n
+      )
+    }
+    const diffRes = compileCanvasDiffToMarkdown(doc, movedGroupDoc, { canvasName: 'GroupMoveDiff' })
+    expect(diffRes.hasChanges).toBe(false)
+    expect(diffRes.addedCount).toBe(0)
+    expect(diffRes.updatedCount).toBe(0)
+    expect(diffRes.removedCount).toBe(0)
   })
 })

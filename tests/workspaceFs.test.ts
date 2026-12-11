@@ -10,15 +10,22 @@ import {
   duplicateCanvasFile,
   ensureWorkspaceReady,
   getCompiledMarkdownPath,
+  getWorkspaceCanvasesDir,
   listCompiledSnapshots,
   listWorkspaceCanvases,
   loadSubCanvasBundle,
+  migrateRootCanvasesToWorkbench,
   readCanvasFile,
+  readExternalImageDataUrl,
+  readWorkspaceSessionState,
   renameCanvasFile,
   sanitizeCanvasBaseName,
   saveCanvasFile,
+  savePastedImageToAssets,
+  searchWorkspaceCards,
   syncLiveCompiledMarkdown,
-  writeCompiledMarkdown
+  writeCompiledMarkdown,
+  writeWorkspaceSessionState
 } from '../src/main/fs'
 import { compileCanvasToMarkdown } from '../src/shared/compiler'
 import { withFileLockSync } from '../src/main/fs/pathGuard'
@@ -124,6 +131,61 @@ describe('main/fs pathGuard & canvasFiles', () => {
       '思路.canvas',
       '新思路.canvas'
     ])
+  })
+
+  it('listWorkspaceCanvases extracts deduplicated direct .canvas links and ignores unrelated nodes', () => {
+    const created = createCanvasInWorkspace(tmpDir, '主画布')
+    expect(created.summary.linkedCanvasFiles).toEqual([])
+
+    const linked = ['子画布.canvas', 'nested/其他.canvas']
+    saveCanvasFile(
+      created.summary.fullPath,
+      {
+        nodes: [
+          { id: 'f1', type: 'file', file: '子画布.canvas', x: 0, y: 0, width: 200, height: 100 },
+          { id: 'f2', type: 'file', file: './子画布.canvas', x: 0, y: 120, width: 200, height: 100 },
+          { id: 'f3', type: 'file', file: '子画布.canvas', x: 0, y: 240, width: 200, height: 100 },
+          { id: 'f4', type: 'file', file: 'nested/其他.canvas', x: 0, y: 360, width: 200, height: 100 },
+          { id: 'f5', type: 'file', file: 'notes.txt', x: 0, y: 480, width: 200, height: 100 },
+          { id: 'f6', type: 'file', file: '   ', x: 0, y: 600, width: 200, height: 100 },
+          { id: 'l1', type: 'link', url: 'https://example.com/x.canvas', x: 0, y: 720, width: 200, height: 100 },
+          { id: 'g1', type: 'group', file: '组.canvas', x: 0, y: 840, width: 200, height: 100 },
+          { id: 't1', type: 'text', text: '# 子画布.canvas', x: 0, y: 960, width: 200, height: 100 }
+        ],
+        edges: []
+      },
+      tmpDir
+    )
+
+    const summary = listWorkspaceCanvases(tmpDir).canvases.find(
+      (c) => c.fileName === '主画布.canvas'
+    )!
+    expect(summary.linkedCanvasFiles).toEqual(linked)
+
+    const duplicated = duplicateCanvasFile(created.summary.fullPath, tmpDir)
+    expect(duplicated.summary.linkedCanvasFiles).toEqual(linked)
+    const renamed = renameCanvasFile(duplicated.summary.fullPath, '副本改名', tmpDir)
+    expect(renamed.linkedCanvasFiles).toEqual(linked)
+  })
+
+  it('readExternalImageDataUrl returns a bounded image data URL and rejects non-image or missing files', () => {
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/AF+gH0AAAAASUVORK5CYII=',
+      'base64'
+    )
+    const pngPath = path.join(tmpDir, 'linked.png')
+    fs.writeFileSync(pngPath, png)
+
+    const preview = readExternalImageDataUrl(pngPath)
+    expect(preview).not.toBeNull()
+    expect(preview!.dataUrl).toBe(`data:image/png;base64,${png.toString('base64')}`)
+    expect(preview!.size).toBe(png.length)
+
+    const txtPath = path.join(tmpDir, 'notes.txt')
+    fs.writeFileSync(txtPath, 'not an image')
+    expect(readExternalImageDataUrl(txtPath)).toBeNull()
+    expect(readExternalImageDataUrl(path.join(tmpDir, 'missing.png'))).toBeNull()
+    expect(readExternalImageDataUrl('')).toBeNull()
   })
 
   it('writeCompiledMarkdown writes per-canvas output, latest.md mirror, and history snapshots', () => {
@@ -292,9 +354,9 @@ describe('main/fs pathGuard & canvasFiles', () => {
     expect(fs.readFileSync(untouchedCanvas.summary.fullPath, 'utf8')).toBe(untouchedBefore)
 
     // Renaming a canvas inside sub/ SHOULD update the sub/ reference while preserving its prefix
-    const subDir = path.join(tmpDir, 'sub')
-    const subCanvas = createCanvasInWorkspace(subDir, '旧方案')
-    const renamedSub = renameCanvasFile(subCanvas.summary.fullPath, '子新方案', tmpDir)
+    const subCanvasPath = path.join(tmpDir, 'sub', '旧方案.canvas')
+    saveCanvasFile(subCanvasPath, { nodes: [], edges: [] }, tmpDir)
+    const renamedSub = renameCanvasFile(subCanvasPath, '子新方案', tmpDir)
     expect(renamedSub.fileName).toBe('子新方案.canvas')
     const afterSubRename = readCanvasFile(siblingCanvas.summary.fullPath, tmpDir)
     expect(afterSubRename.nodes.find((n) => n.id === 'f3')?.file).toBe('sub/子新方案.canvas')
@@ -742,5 +804,230 @@ describe('main/fs pathGuard & canvasFiles', () => {
     expect(fs.existsSync(getCompiledMarkdownPath(tmpDir, 'plan', 'diff'))).toBe(true)
     const renamedMd = getCompiledMarkdownPath(tmpDir, 'renamedPlan', 'full')
     expect(fs.readFileSync(renamedMd, 'utf8')).toContain('AlphaTitle')
+  })
+
+  it('auto-migrates root .canvas files into .workbench/canvases/ with collision safety and state.json sync', () => {
+    const rootMain = path.join(tmpDir, '主图.canvas')
+    const rootDup = path.join(tmpDir, '重复.canvas')
+    const canvasesDir = getWorkspaceCanvasesDir(tmpDir)
+    const existingDup = path.join(canvasesDir, '重复.canvas')
+    const existingParent = path.join(canvasesDir, '已存在父图.canvas')
+
+    fs.mkdirSync(canvasesDir, { recursive: true })
+    fs.writeFileSync(existingDup, JSON.stringify({ nodes: [], edges: [] }), 'utf8')
+    fs.writeFileSync(
+      existingParent,
+      JSON.stringify({
+        nodes: [{ id: 'p1', type: 'file', file: '重复.canvas', x: 0, y: 0, width: 240, height: 120 }],
+        edges: []
+      }),
+      'utf8'
+    )
+    fs.writeFileSync(rootMain, JSON.stringify({ nodes: [], edges: [] }), 'utf8')
+    fs.writeFileSync(rootDup, JSON.stringify({ nodes: [], edges: [] }), 'utf8')
+    writeWorkspaceSessionState(tmpDir, rootMain, '主图')
+
+    const res = migrateRootCanvasesToWorkbench(tmpDir)
+    expect(res.migrated).toHaveLength(2)
+
+    // Pre-existing canvas link to existing `.workbench/canvases/重复.canvas` must NOT be hijacked
+    const parentAfter = readCanvasFile(existingParent, tmpDir)
+    expect(parentAfter.nodes[0]?.file).toBe('重复.canvas')
+
+    // Root is now clean
+    expect(fs.existsSync(rootMain)).toBe(false)
+    expect(fs.existsSync(rootDup)).toBe(false)
+
+    // Moved safely into .workbench/canvases/ without overwriting existing file
+    const migratedMain = path.join(canvasesDir, '主图.canvas')
+    const migratedDup = path.join(canvasesDir, '重复-migrated.canvas')
+    expect(fs.existsSync(migratedMain)).toBe(true)
+    expect(fs.existsSync(existingDup)).toBe(true)
+    expect(fs.existsSync(migratedDup)).toBe(true)
+
+    // .workbench/.gitignore exists and ignores generated canvases/state/out
+    const gitignore = path.join(tmpDir, '.workbench', '.gitignore')
+    expect(fs.existsSync(gitignore)).toBe(true)
+    expect(fs.readFileSync(gitignore, 'utf8')).toContain('*')
+
+    // state.json activeCanvasPath updated to the migrated location
+    const session = readWorkspaceSessionState(tmpDir)
+    expect(session?.activeCanvasPath).toBe(path.resolve(migratedMain))
+
+    // Idempotent second call is a no-op
+    expect(migrateRootCanvasesToWorkbench(tmpDir).migrated).toHaveLength(0)
+
+    // listWorkspaceCanvases sees all four inside .workbench/canvases/
+    const listed = listWorkspaceCanvases(tmpDir)
+    expect(listed.canvases.map((c) => c.fileName).sort()).toEqual([
+      '主图.canvas',
+      '已存在父图.canvas',
+      '重复-migrated.canvas',
+      '重复.canvas'
+    ])
+  })
+
+  it('listWorkspaceCanvases, duplicateCanvasFile, and renameCanvasFile surface readOnly summary flag', () => {
+    const writable = createCanvasInWorkspace(tmpDir, '可写画布')
+    const ro = createCanvasInWorkspace(tmpDir, '锁定画布')
+    saveCanvasFile(
+      ro.summary.fullPath,
+      {
+        'x-wb': { version: 1, nextCid: 1, readOnly: true },
+        nodes: [],
+        edges: []
+      },
+      tmpDir
+    )
+
+    const listed = listWorkspaceCanvases(tmpDir)
+    const writableSummary = listed.canvases.find((c) => c.fileName === writable.summary.fileName)!
+    const roSummary = listed.canvases.find((c) => c.fileName === ro.summary.fileName)!
+    expect(writableSummary.readOnly).toBeUndefined()
+    expect(roSummary.readOnly).toBe(true)
+
+    const dup = duplicateCanvasFile(ro.summary.fullPath, tmpDir)
+    expect(dup.summary.readOnly).toBe(true)
+
+    const renamed = renameCanvasFile(dup.summary.fullPath, '只读重命名', tmpDir)
+    expect(renamed.readOnly).toBe(true)
+  })
+
+  it('savePastedImageToAssets saves PNG with/without data URL prefix and enforces MIME and size bounds', () => {
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02])
+    const rawBase64 = pngBytes.toString('base64')
+
+    const resRaw = savePastedImageToAssets(tmpDir, rawBase64, 'image/png')
+    expect(resRaw.mimeType).toBe('image/png')
+    expect(resRaw.size).toBe(pngBytes.length)
+    expect(resRaw.relPath).toMatch(/^\.workbench\/assets\/paste-\d{8}-\d{6}-[0-9a-f]{12}\.png$/)
+    expect(fs.readFileSync(resRaw.fullPath)).toEqual(pngBytes)
+
+    const resDataUrl = savePastedImageToAssets(
+      tmpDir,
+      `data:image/png;base64,${rawBase64}`,
+      'IMAGE/PNG'
+    )
+    expect(resDataUrl.fullPath).not.toBe(resRaw.fullPath)
+    expect(resDataUrl.mimeType).toBe('image/png')
+    expect(fs.readFileSync(resDataUrl.fullPath)).toEqual(pngBytes)
+
+    const gitignorePath = path.join(tmpDir, '.workbench', '.gitignore')
+    expect(fs.existsSync(gitignorePath)).toBe(true)
+    expect(fs.readFileSync(gitignorePath, 'utf8')).toContain('*')
+
+    expect(() => savePastedImageToAssets(tmpDir, rawBase64, 'image/svg+xml')).toThrow(/Unsupported/)
+    expect(() => savePastedImageToAssets(tmpDir, '', 'image/png')).toThrow(/empty/)
+    expect(() => savePastedImageToAssets(tmpDir, 'data:image/png;base64,   ', 'image/png')).toThrow(
+      /empty/
+    )
+
+    const oversizedBase64 = Buffer.alloc(16 * 1024 * 1024 + 1).toString('base64')
+    expect(() => savePastedImageToAssets(tmpDir, oversizedBase64, 'image/png')).toThrow(/16 MB/)
+  })
+
+  it('searchWorkspaceCards searches across canvases, ranks CID/title ahead of body, respects limit, and skips corrupt JSON', () => {
+    const c1 = createCanvasInWorkspace(tmpDir, '架构图')
+    const c2 = createCanvasInWorkspace(tmpDir, '任务板')
+    const canvasesDir = getWorkspaceCanvasesDir(tmpDir)
+    fs.writeFileSync(path.join(canvasesDir, 'broken.canvas'), '{not-valid-json', 'utf8')
+
+    saveCanvasFile(
+      c1.summary.fullPath,
+      {
+        'x-wb': { version: 1, nextCid: 4 },
+        nodes: [
+          {
+            id: 'n-body',
+            type: 'text',
+            x: 0,
+            y: 0,
+            width: 200,
+            height: 100,
+            'x-wb': {
+              cid: 'B1',
+              title: '普通卡片',
+              body: '这里提到了核心关键词 alpha 以及一些上下文说明'
+            }
+          },
+          {
+            id: 'n-file',
+            type: 'file',
+            file: 'docs/alpha-spec.md',
+            x: 240,
+            y: 0,
+            width: 200,
+            height: 100,
+            'x-wb': { cid: 'F2' }
+          }
+        ],
+        edges: []
+      },
+      tmpDir
+    )
+
+    saveCanvasFile(
+      c2.summary.fullPath,
+      {
+        'x-wb': { version: 1, nextCid: 4 },
+        nodes: [
+          {
+            id: 'n-title',
+            type: 'text',
+            x: 0,
+            y: 0,
+            width: 200,
+            height: 100,
+            'x-wb': {
+              cid: 'T1',
+              title: 'Alpha 核心模块',
+              body: '模块说明'
+            }
+          },
+          {
+            id: 'n-cid',
+            type: 'text',
+            x: 240,
+            y: 0,
+            width: 200,
+            height: 100,
+            'x-wb': {
+              cid: 'A1',
+              title: '编号命中',
+              body: '测试'
+            }
+          },
+          {
+            id: 'n-group',
+            type: 'group',
+            label: 'Alpha 分组区域',
+            x: 0,
+            y: 160,
+            width: 400,
+            height: 200
+          }
+        ],
+        edges: []
+      },
+      tmpDir
+    )
+
+    const alphaHits = searchWorkspaceCards(tmpDir, 'alpha')
+    expect(alphaHits.length).toBe(4)
+    // Title/group-label hits rank ahead of file/body hits
+    expect(alphaHits[0].nodeId).toBe('n-title')
+    expect(alphaHits[1].nodeId).toBe('n-group')
+    expect(alphaHits[1].isGroup).toBe(true)
+    expect(alphaHits.find((h) => h.nodeId === 'n-file')?.title).toBe('alpha-spec.md')
+    expect(alphaHits.find((h) => h.nodeId === 'n-body')?.snippet).toContain('alpha')
+
+    // CID exact/prefix match ranks first
+    const a1Hits = searchWorkspaceCards(tmpDir, 'A1')
+    expect(a1Hits[0].cid).toBe('A1')
+    expect(a1Hits[0].nodeId).toBe('n-cid')
+
+    // Limit is respected
+    expect(searchWorkspaceCards(tmpDir, 'alpha', 2)).toHaveLength(2)
+    expect(searchWorkspaceCards(tmpDir, '   ')).toEqual([])
   })
 })

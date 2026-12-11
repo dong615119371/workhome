@@ -2,6 +2,7 @@ import * as React from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { FileText, FolderPlus, Link2, X } from 'lucide-react'
 import { useWorkbenchStore } from '@/store/workbenchStore'
+import { analyzeSelectionExtraction } from '@/lib/canvasSelection'
 import { isImeEvent } from '@/lib/ime'
 import { normalizePathKey } from '@/lib/compileFeed'
 import { Button } from '../ui/primitives'
@@ -15,9 +16,11 @@ export function SubCanvasDialog(): React.JSX.Element {
   const canvases = useWorkbenchStore((s) => s.canvases)
   const activeCanvasPath = useWorkbenchStore((s) => s.activeCanvasPath)
   const nodes = useWorkbenchStore((s) => s.nodes)
+  const edges = useWorkbenchStore((s) => s.edges)
   const createSubCanvasLinkCard = useWorkbenchStore((s) => s.createSubCanvasLinkCard)
   const insertSubCanvasLinkCard = useWorkbenchStore((s) => s.insertSubCanvasLinkCard)
   const linkExistingCanvasToCard = useWorkbenchStore((s) => s.linkExistingCanvasToCard)
+  const extractSelectionToSubCanvas = useWorkbenchStore((s) => s.extractSelectionToSubCanvas)
 
   const [mode, setMode] = React.useState<'create' | 'existing'>('create')
   const [name, setName] = React.useState('')
@@ -28,6 +31,14 @@ export function SubCanvasDialog(): React.JSX.Element {
     target?.mode === 'attach-card'
       ? nodes.find((n) => n.id === target.nodeId)
       : undefined
+  const isExtractMode = target?.mode === 'extract-selection'
+  const extractAnalysis = React.useMemo(
+    () =>
+      target?.mode === 'extract-selection'
+        ? analyzeSelectionExtraction(nodes, edges, target.selectedIds)
+        : null,
+    [edges, nodes, target]
+  )
 
   const activeKey = normalizePathKey(activeCanvasPath)
   const existingCandidates = React.useMemo(
@@ -38,9 +49,11 @@ export function SubCanvasDialog(): React.JSX.Element {
   React.useEffect(() => {
     if (!target) return
     const defaultName =
-      target.mode === 'attach-card' && attachNode?.data.title?.trim()
-        ? attachNode.data.title.trim()
-        : t('canvas.subCanvasDefault', { count: canvases.length + 1 })
+      target.mode === 'extract-selection' && extractAnalysis?.suggestedName
+        ? extractAnalysis.suggestedName
+        : target.mode === 'attach-card' && attachNode?.data.title?.trim()
+          ? attachNode.data.title.trim()
+          : t('canvas.subCanvasDefault', { count: canvases.length + 1 })
     setName(defaultName)
     setMode('create')
     const timer = setTimeout(() => {
@@ -59,7 +72,9 @@ export function SubCanvasDialog(): React.JSX.Element {
     const trimmed = name.trim() || t('canvas.subCanvasDefault', { count: canvases.length + 1 })
     const curTarget = target
     close()
-    if (curTarget.mode === 'attach-card') {
+    if (curTarget.mode === 'extract-selection') {
+      await extractSelectionToSubCanvas(curTarget.selectedIds, trimmed)
+    } else if (curTarget.mode === 'attach-card') {
       await createSubCanvasLinkCard(0, 0, trimmed, { attachToNodeId: curTarget.nodeId })
     } else {
       await createSubCanvasLinkCard(curTarget.x, curTarget.y, trimmed)
@@ -72,7 +87,7 @@ export function SubCanvasDialog(): React.JSX.Element {
     close()
     if (curTarget.mode === 'attach-card') {
       linkExistingCanvasToCard(curTarget.nodeId, fileName, canvasName)
-    } else {
+    } else if (curTarget.mode === 'create-at') {
       insertSubCanvasLinkCard(curTarget.x, curTarget.y, fileName, canvasName)
     }
   }
@@ -91,9 +106,11 @@ export function SubCanvasDialog(): React.JSX.Element {
         >
           <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
             <Dialog.Title className="text-[13px] font-medium">
-              {target?.mode === 'attach-card'
-                ? t('subCanvas.dialog.titleAttach')
-                : t('subCanvas.dialog.titleNew')}
+              {isExtractMode
+                ? t('subCanvas.dialog.titleExtract')
+                : target?.mode === 'attach-card'
+                  ? t('subCanvas.dialog.titleAttach')
+                  : t('subCanvas.dialog.titleNew')}
             </Dialog.Title>
             <Dialog.Description className="sr-only">
               {t('subCanvas.dialog.titleNew')}
@@ -108,39 +125,63 @@ export function SubCanvasDialog(): React.JSX.Element {
             </button>
           </div>
 
-          <div className="border-b border-[var(--border-subtle)] px-4 py-2">
-            <div className="inline-flex items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)] p-0.5 text-[11.5px]">
-              <button
-                type="button"
-                onClick={() => setMode('create')}
-                className={cn(
-                  'flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1 transition-colors',
-                  mode === 'create'
-                    ? 'bg-[var(--bg-card)] font-medium text-[var(--text-primary)] shadow-[0_1px_1px_rgba(0,0,0,0.04)]'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                )}
-              >
-                <FolderPlus className="h-3.5 w-3.5 opacity-75" />
-                <span>{t('subCanvas.dialog.tabCreate')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('existing')}
-                className={cn(
-                  'flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1 transition-colors',
-                  mode === 'existing'
-                    ? 'bg-[var(--bg-card)] font-medium text-[var(--text-primary)] shadow-[0_1px_1px_rgba(0,0,0,0.04)]'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                )}
-              >
-                <Link2 className="h-3.5 w-3.5 opacity-75" />
-                <span>{t('subCanvas.dialog.tabExisting')}</span>
-              </button>
+          {!isExtractMode && (
+            <div className="border-b border-[var(--border-subtle)] px-4 py-2">
+              <div className="inline-flex items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)] p-0.5 text-[11.5px]">
+                <button
+                  type="button"
+                  onClick={() => setMode('create')}
+                  className={cn(
+                    'flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1 transition-colors',
+                    mode === 'create'
+                      ? 'bg-[var(--bg-card)] font-medium text-[var(--text-primary)] shadow-[0_1px_1px_rgba(0,0,0,0.04)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  )}
+                >
+                  <FolderPlus className="h-3.5 w-3.5 opacity-75" />
+                  <span>{t('subCanvas.dialog.tabCreate')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode('existing')}
+                  className={cn(
+                    'flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1 transition-colors',
+                    mode === 'existing'
+                      ? 'bg-[var(--bg-card)] font-medium text-[var(--text-primary)] shadow-[0_1px_1px_rgba(0,0,0,0.04)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  )}
+                >
+                  <Link2 className="h-3.5 w-3.5 opacity-75" />
+                  <span>{t('subCanvas.dialog.tabExisting')}</span>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
-          {mode === 'create' ? (
+          {mode === 'create' || isExtractMode ? (
             <div className="space-y-3 p-4">
+              {isExtractMode && extractAnalysis && (
+                <div className="space-y-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)]/70 px-3 py-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                  <p>
+                    {t('subCanvas.dialog.extractSummary', {
+                      cards: extractAnalysis.selectedCount,
+                      edges: extractAnalysis.internalEdgeCount
+                    })}
+                  </p>
+                  {extractAnalysis.externalEdgeCount > 0 && (
+                    <p className="text-[var(--text-primary)]">
+                      {extractAnalysis.externalNeighborCount <= 1
+                        ? t('subCanvas.dialog.extractExternalSingle', {
+                            edges: extractAnalysis.externalEdgeCount
+                          })
+                        : t('subCanvas.dialog.extractExternalMulti', {
+                            edges: extractAnalysis.externalEdgeCount,
+                            neighbors: extractAnalysis.externalNeighborCount
+                          })}
+                    </p>
+                  )}
+                </div>
+              )}
               <div className="space-y-1.5">
                 <label className="block text-[11.5px] text-[var(--text-secondary)]">
                   {t('subCanvas.dialog.nameLabel')}
@@ -175,9 +216,11 @@ export function SubCanvasDialog(): React.JSX.Element {
                   {t('common.cancel')}
                 </Button>
                 <Button variant="primary" size="xs" onClick={() => void handleCreate()}>
-                  {target?.mode === 'attach-card'
-                    ? t('subCanvas.dialog.createAttachBtn')
-                    : t('subCanvas.dialog.createBtn')}
+                  {isExtractMode
+                    ? t('subCanvas.dialog.extractBtn')
+                    : target?.mode === 'attach-card'
+                      ? t('subCanvas.dialog.createAttachBtn')
+                      : t('subCanvas.dialog.createBtn')}
                 </Button>
               </div>
             </div>

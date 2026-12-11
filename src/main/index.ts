@@ -1,7 +1,13 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
 import fs from 'fs'
 import path from 'path'
-import type { CanvasDoc, PtySpawnOptions, UpdateReleaseInfo } from '@shared/types'
+import type {
+  CanvasDoc,
+  ExternalFilePickResult,
+  PtySpawnOptions,
+  UpdateReleaseInfo
+} from '@shared/types'
+import { isImageFilePath } from '@shared/types'
 import { PtyManager } from './ptyManager'
 import { LocalPreviewServer } from './localPreviewServer'
 import { ensureCliBinDir } from './cliShim'
@@ -22,11 +28,14 @@ import {
   listWorkspaceDir,
   loadSubCanvasBundle,
   readCanvasFile,
+  readExternalImageDataUrl,
   readWorkspaceFile,
   renameCanvasFile,
   renameWorkspaceEntry,
   saveCanvasFile,
+  savePastedImageToAssets,
   saveWorkspaceTextFile,
+  searchWorkspaceCards,
   searchWorkspaceFiles,
   syncLiveCompiledMarkdown,
   writeCompiledMarkdown,
@@ -36,6 +45,36 @@ import {
 
 interface AppPrefs {
   lastWorkspace?: string
+  recentWorkspaces?: string[]
+}
+
+function recordAuthorizedWorkspace(folder: string): void {
+  const resolved = path.resolve(folder)
+  const key = resolved.toLowerCase()
+  const prev = readPrefs()
+  const existing = Array.isArray(prev.recentWorkspaces) ? prev.recentWorkspaces : []
+  const nextRecent = [
+    resolved,
+    ...existing
+      .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+      .map((p) => path.resolve(p))
+      .filter((p) => p.toLowerCase() !== key)
+  ].slice(0, 12)
+  savePrefs({ ...prev, lastWorkspace: resolved, recentWorkspaces: nextRecent })
+}
+
+function isAuthorizedWorkspace(folder: string): boolean {
+  const key = path.resolve(folder).toLowerCase()
+  const prefs = readPrefs()
+  if (prefs.lastWorkspace && path.resolve(prefs.lastWorkspace).toLowerCase() === key) {
+    return true
+  }
+  if (Array.isArray(prefs.recentWorkspaces)) {
+    return prefs.recentWorkspaces.some(
+      (p) => typeof p === 'string' && path.resolve(p).toLowerCase() === key
+    )
+  }
+  return false
 }
 
 let mainWindow: BrowserWindow | null = null
@@ -217,7 +256,7 @@ function registerIpc(): void {
     activeWorkspaceFolder = folder
     const info = ensureWorkspaceReady(folder, true)
     workspaceWatcher?.watch(folder)
-    savePrefs({ lastWorkspace: folder })
+    recordAuthorizedWorkspace(folder)
     return info
   })
 
@@ -230,9 +269,27 @@ function registerIpc(): void {
     if (res.canceled || res.filePaths.length === 0) return null
     const folder = res.filePaths[0]
     activeWorkspaceFolder = folder
-    savePrefs({ lastWorkspace: folder })
+    recordAuthorizedWorkspace(folder)
     const info = ensureWorkspaceReady(folder, false)
     workspaceWatcher?.watch(folder)
+    return info
+  })
+
+  ipcMain.handle('workspace:openFolder', (_e, folderPath: string) => {
+    if (typeof folderPath !== 'string' || !folderPath.trim()) {
+      throw new Error('工作区目录无效')
+    }
+    const resolved = path.resolve(folderPath)
+    if (!isAuthorizedWorkspace(resolved)) {
+      throw new Error('仅允许切换到最近通过系统对话框打开过的工作区')
+    }
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+      throw new Error('工作区目录不存在')
+    }
+    activeWorkspaceFolder = resolved
+    recordAuthorizedWorkspace(resolved)
+    const info = ensureWorkspaceReady(resolved, false)
+    workspaceWatcher?.watch(resolved)
     return info
   })
 
@@ -376,6 +433,36 @@ function registerIpc(): void {
     }
   )
 
+  ipcMain.handle('dialog:pickCanvasFiles', async () => {
+    if (!mainWindow) return [] as ExternalFilePickResult[]
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: '选择文档或图片文件',
+      properties: ['openFile', 'multiSelections'],
+      defaultPath: activeWorkspaceFolder || undefined
+    })
+    if (res.canceled) return [] as ExternalFilePickResult[]
+    return res.filePaths.map((fullPath): ExternalFilePickResult => ({
+      fullPath,
+      name: path.basename(fullPath),
+      isImage: isImageFilePath(fullPath)
+    }))
+  })
+
+  ipcMain.handle('fs:readImagePreview', (_e, targetPath: string) => {
+    return readExternalImageDataUrl(targetPath)
+  })
+
+  ipcMain.handle('fs:savePastedImage', (_e, base64Data: string, mimeType: string) => {
+    return savePastedImageToAssets(requireActiveWorkspace(), base64Data, mimeType)
+  })
+
+  ipcMain.handle(
+    'fs:searchWorkspaceCards',
+    (_e, _workspaceFolder: string, query: string, limit?: number) => {
+      return searchWorkspaceCards(requireActiveWorkspace(), query, limit)
+    }
+  )
+
   ipcMain.handle('preview:getLocalUrl', (_e, targetPath: string) => {
     return previewServer!.getPreviewUrlForPath(targetPath)
   })
@@ -388,6 +475,47 @@ function registerIpc(): void {
   ipcMain.handle('shell:openPath', (_e, targetPath: string) => {
     const safe = assertInsideWorkspace(requireActiveWorkspace(), targetPath)
     return shell.openPath(safe)
+  })
+
+  ipcMain.handle('shell:openLinkedFile', (_e, targetPath: string) => {
+    if (typeof targetPath !== 'string') throw new Error('Invalid file path')
+    const raw = targetPath.trim()
+    if (!raw || raw.startsWith('\\\\') || raw.startsWith('//')) {
+      throw new Error('Invalid or unsupported network file path')
+    }
+    const baseSegment = raw.split(/[\\/]/).pop() ?? ''
+    // Reject NTFS Alternate Data Streams (`file.pdf:payload`) and trailing dots/spaces
+    if (baseSegment.includes(':') || /[. ]$/.test(baseSegment)) {
+      throw new Error('Invalid file name')
+    }
+    const resolved = path.isAbsolute(raw)
+      ? path.resolve(raw)
+      : path.resolve(requireActiveWorkspace(), raw)
+    if (!fs.existsSync(resolved)) {
+      throw new Error('Linked file does not exist')
+    }
+    const realPath = fs.realpathSync(resolved)
+    if (realPath.startsWith('\\\\')) {
+      throw new Error('Unsupported network file path')
+    }
+    const stat = fs.statSync(realPath)
+    if (!stat.isFile()) {
+      throw new Error('Linked path is not a file')
+    }
+    const ext = path.extname(realPath).toLowerCase()
+    const allowedExts = new Set([
+      '.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.ico', '.avif',
+      '.pdf', '.md', '.markdown', '.txt', '.rtf', '.csv', '.tsv', '.log',
+      '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.odt', '.ods', '.odp',
+      '.json', '.yaml', '.yml', '.toml', '.ini', '.canvas',
+      '.ts', '.tsx', '.js', '.jsx', '.py', '.go', '.rs', '.java', '.c', '.cpp', '.h', '.cs', '.css', '.scss', '.sql',
+      '.mp3', '.wav', '.flac', '.m4a', '.ogg', '.mp4', '.webm', '.mov', '.mkv',
+      '.zip', '.7z', '.tar', '.gz'
+    ])
+    if (!allowedExts.has(ext)) {
+      throw new Error(`Unsupported or restricted file type: ${ext || '(none)'}`)
+    }
+    return shell.openPath(realPath)
   })
 
   ipcMain.handle('workspace:listSnapshots', () => {

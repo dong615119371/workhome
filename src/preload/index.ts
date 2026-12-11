@@ -1,19 +1,22 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type {
   AppMetaInfo,
   CanvasDoc,
   CanvasFileSummary,
   CompiledSnapshotItem,
   CompiledWriteResult,
+  ExternalFilePickResult,
   GitStatusSummary,
   PtyDataEvent,
   PtyExitEvent,
   PtySpawnOptions,
+  SavedAssetResult,
   SubCanvasBundle,
   UpdateApplyResult,
   UpdateCheckResult,
   UpdateDownloadProgressEvent,
   UpdateReleaseInfo,
+  WorkspaceCardSearchHit,
   WorkspaceExternalChangeEvent,
   WorkspaceFileContent,
   WorkspaceFileEntry,
@@ -23,6 +26,7 @@ import type {
 export interface WorkbenchApi {
   initDefaultWorkspace: () => Promise<WorkspaceInfo>
   selectWorkspaceFolder: () => Promise<WorkspaceInfo | null>
+  openWorkspaceFolder: (folderPath: string) => Promise<WorkspaceInfo>
   setActiveCanvas: (filePath: string | null, canvasName: string) => Promise<void>
   listCanvases: (folderPath: string) => Promise<WorkspaceInfo>
   readCanvas: (filePath: string) => Promise<CanvasDoc>
@@ -69,9 +73,19 @@ export interface WorkbenchApi {
     targetPath: string,
     forceText?: boolean
   ) => Promise<WorkspaceFileContent>
+  pickCanvasFiles: () => Promise<ExternalFilePickResult[]>
+  readImagePreview: (targetPath: string) => Promise<{ dataUrl: string; size: number } | null>
+  savePastedImage: (base64Data: string, mimeType: string) => Promise<SavedAssetResult>
+  searchWorkspaceCards: (
+    workspaceFolder: string,
+    query: string,
+    limit?: number
+  ) => Promise<WorkspaceCardSearchHit[]>
   getLocalPreviewUrl: (targetPath: string) => Promise<string>
   showInFolder: (targetPath: string) => Promise<void>
   openWithSystem: (targetPath: string) => Promise<string>
+  openLinkedFile: (targetPath: string) => Promise<string>
+  getPathForFile: (file: File) => string
   listCompiledSnapshots: (workspaceFolder: string) => Promise<CompiledSnapshotItem[]>
   getGitSummary: (workspaceFolder: string) => Promise<GitStatusSummary>
   getGitFileDiff: (workspaceFolder: string, relPath: string) => Promise<string>
@@ -98,6 +112,7 @@ export interface WorkbenchApi {
 const api: WorkbenchApi = {
   initDefaultWorkspace: () => ipcRenderer.invoke('workspace:initDefault'),
   selectWorkspaceFolder: () => ipcRenderer.invoke('workspace:selectFolder'),
+  openWorkspaceFolder: (folderPath) => ipcRenderer.invoke('workspace:openFolder', folderPath),
   setActiveCanvas: (filePath, canvasName) =>
     ipcRenderer.invoke('workspace:setActiveCanvas', filePath, canvasName),
   listCanvases: (folderPath) => ipcRenderer.invoke('workspace:listCanvases', folderPath),
@@ -124,9 +139,17 @@ const api: WorkbenchApi = {
     ipcRenderer.invoke('fs:searchFiles', workspaceFolder, query, limit),
   readWorkspaceFile: (workspaceFolder, targetPath, forceText) =>
     ipcRenderer.invoke('fs:readFile', workspaceFolder, targetPath, forceText),
+  pickCanvasFiles: () => ipcRenderer.invoke('dialog:pickCanvasFiles'),
+  readImagePreview: (targetPath) => ipcRenderer.invoke('fs:readImagePreview', targetPath),
+  savePastedImage: (base64Data, mimeType) =>
+    ipcRenderer.invoke('fs:savePastedImage', base64Data, mimeType),
+  searchWorkspaceCards: (workspaceFolder, query, limit) =>
+    ipcRenderer.invoke('fs:searchWorkspaceCards', workspaceFolder, query, limit),
   getLocalPreviewUrl: (targetPath) => ipcRenderer.invoke('preview:getLocalUrl', targetPath),
   showInFolder: (targetPath) => ipcRenderer.invoke('shell:showInFolder', targetPath),
   openWithSystem: (targetPath) => ipcRenderer.invoke('shell:openPath', targetPath),
+  openLinkedFile: (targetPath) => ipcRenderer.invoke('shell:openLinkedFile', targetPath),
+  getPathForFile: (file) => webUtils.getPathForFile(file),
   listCompiledSnapshots: (workspaceFolder) =>
     ipcRenderer.invoke('workspace:listSnapshots', workspaceFolder),
   getGitSummary: (workspaceFolder) => ipcRenderer.invoke('git:summary', workspaceFolder),

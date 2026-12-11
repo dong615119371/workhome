@@ -10,7 +10,9 @@ import {
   allocateNextCid,
   compareCardCid,
   extractNodeTitleAndBody,
+  isImageFilePath,
   normalizeCardCid,
+  resolveLinkedFileAbsolutePath,
   type LegacyEdgeKind
 } from './types'
 
@@ -20,8 +22,13 @@ interface NormalizedNode {
   title: string
   body: string
   tag?: string
+  groupLabel?: string
+  aiEditable?: boolean
+  subCanvasReadOnly?: boolean
   /** Set when the node is a file node pointing at a `.canvas` sub-canvas. */
   linkedCanvasFile?: string
+  /** Set when the node is a file node pointing at a non-`.canvas` document / image. */
+  linkedFile?: string
 }
 
 interface NormalizedEdge {
@@ -52,12 +59,63 @@ function resolveEdgeLabel(e: CanvasEdgeRaw): string {
   return ''
 }
 
+interface GroupRect {
+  id: string
+  label: string
+  x: number
+  y: number
+  width: number
+  height: number
+  area: number
+}
+
+function extractLabeledGroups(nodes: CanvasNodeRaw[]): GroupRect[] {
+  const groups: GroupRect[] = []
+  for (const g of nodes) {
+    if (g.type !== 'group') continue
+    const rawLabel = (g.label ?? g['x-wb']?.title ?? '').trim()
+    const label = sanitizeSubLabel(rawLabel)
+    if (!label) continue
+    const x = Number.isFinite(g.x) ? g.x : 0
+    const y = Number.isFinite(g.y) ? g.y : 0
+    const width = Number.isFinite(g.width) ? g.width : 0
+    const height = Number.isFinite(g.height) ? g.height : 0
+    if (width <= 0 || height <= 0) continue
+    groups.push({ id: g.id, label, x, y, width, height, area: width * height })
+  }
+  groups.sort((a, b) => a.area - b.area || a.id.localeCompare(b.id))
+  return groups
+}
+
+/**
+ * Resolves the smallest-area labeled group frame whose rectangle contains the
+ * card's center point `(x + width / 2, y + height / 2)`.
+ */
+function findEnclosingGroupLabel(node: CanvasNodeRaw, groups: GroupRect[]): string | undefined {
+  if (groups.length === 0) return undefined
+  const nx = Number.isFinite(node.x) ? node.x : 0
+  const ny = Number.isFinite(node.y) ? node.y : 0
+  const nw = Number.isFinite(node.width) ? node.width : 0
+  const nh = Number.isFinite(node.height) ? node.height : 0
+  const cx = nx + nw / 2
+  const cy = ny + nh / 2
+
+  for (const g of groups) {
+    if (cx >= g.x && cx <= g.x + g.width && cy >= g.y && cy <= g.y + g.height) {
+      return g.label
+    }
+  }
+  return undefined
+}
+
 function normalizeDoc(doc: CanvasDoc): {
   nodes: NormalizedNode[]
   nodeById: Map<string, NormalizedNode>
   edges: NormalizedEdge[]
 } {
-  const rawCards: CanvasNodeRaw[] = (doc.nodes ?? []).filter((n) => n.type !== 'group')
+  const allNodes = doc.nodes ?? []
+  const groups = extractLabeledGroups(allNodes)
+  const rawCards: CanvasNodeRaw[] = allNodes.filter((n) => n.type !== 'group')
 
   const usedCids = new Set<string>()
   const assignedCidByNodeId = new Map<string, string>()
@@ -82,17 +140,24 @@ function normalizeDoc(doc: CanvasDoc): {
     }
 
     const { title, body } = extractNodeTitleAndBody(n)
+    const rawFile = n.type === 'file' && typeof n.file === 'string' ? n.file.trim() : ''
+    const isCanvasFile = rawFile.toLowerCase().endsWith('.canvas')
+    const linkedCanvasFile = isCanvasFile ? rawFile : undefined
+    const linkedFile = n.type === 'file' && rawFile && !isCanvasFile ? rawFile : undefined
+
+    // `.canvas` links keep their historical fallback title (the raw reference),
+    // while plain document / image links fall back to a readable file basename.
+    const fileFallbackTitle = isCanvasFile
+      ? (n.file ?? '')
+      : linkedFile
+        ? fileBasename(linkedFile) || (n.file ?? '')
+        : ''
+
     const fallbackTitle =
       title ||
-      (n.type === 'file' && n.file ? n.file : '') ||
+      fileFallbackTitle ||
       (n.type === 'link' && n.url ? n.url : '') ||
       '(Untitled)'
-    const linkedCanvasFile =
-      n.type === 'file' &&
-      typeof n.file === 'string' &&
-      n.file.trim().toLowerCase().endsWith('.canvas')
-        ? n.file.trim()
-        : undefined
 
     return {
       id: n.id,
@@ -100,7 +165,11 @@ function normalizeDoc(doc: CanvasDoc): {
       title: fallbackTitle,
       body: body.replace(/\r\n?/g, '\n').trim(),
       tag: n['x-wb']?.tag?.trim() || undefined,
-      linkedCanvasFile
+      groupLabel: findEnclosingGroupLabel(n, groups),
+      ...(n['x-wb']?.aiEditable === true ? { aiEditable: true } : {}),
+      ...(n['x-wb']?.subCanvasReadOnly === true ? { subCanvasReadOnly: true } : {}),
+      linkedCanvasFile,
+      linkedFile
     }
   })
 
@@ -167,6 +236,16 @@ function stripCanvasExtension(raw: string): string {
   return raw.replace(/\.canvas$/i, '')
 }
 
+/**
+ * Last path segment of a file reference (works with both `/` and `\` separators).
+ */
+function fileBasename(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  const parts = trimmed.split(/[\\/]+/).filter(Boolean)
+  return parts.length > 0 ? parts[parts.length - 1] : trimmed
+}
+
 function formatSubStem(raw: string): string {
   return stripCanvasExtension(sanitizeSubLabel(raw))
 }
@@ -177,6 +256,17 @@ function mdHeading(baseLevel: number, offset: number): string {
 
 type SubMarkerFormatter = (node: NormalizedNode) => string | null
 
+/**
+ * Appends inline card metadata (`#tag`, `[editable]`, and optional `[Group: <label>]`)
+ * to card headings in tree, DAG, and diff outputs.
+ */
+function formatCardMetaSuffix(node: NormalizedNode, includeGroup = true): string {
+  const tag = node.tag ? ` #${node.tag}` : ''
+  const editable = node.aiEditable ? ' [editable]' : ''
+  const group = includeGroup && node.groupLabel ? ` [Group: ${node.groupLabel}]` : ''
+  return `${tag}${editable}${group}`
+}
+
 interface QueuedSubGraph {
   id: string
   key: string
@@ -185,6 +275,7 @@ interface QueuedSubGraph {
   parentLabel: string
   depth: number
   ancestors: Set<string>
+  readOnly: boolean
 }
 
 class SubGraphTracker {
@@ -234,13 +325,14 @@ class SubGraphTracker {
     suffix?: string,
     linkedFromCids?: readonly string[]
   ): string {
+    const readOnlyNote = item.readOnly ? ' (read-only)' : ''
     const lineage = item.depth >= 2 ? ` (${item.parentLabel}'s sub)` : ''
     const extra = suffix ? ` ${suffix}` : ''
     const linkedFrom =
       linkedFromCids && linkedFromCids.length > 0
         ? ` (linked from ${linkedFromCids.map((cid) => `[${cid}]`).join(', ')})`
         : ''
-    return `### ${item.id}: ${item.label}${lineage}${extra}${linkedFrom}`
+    return `### ${item.id}: ${item.label}${readOnlyNote}${lineage}${extra}${linkedFrom}`
   }
 
   hasAssigned(key: string): boolean {
@@ -252,10 +344,15 @@ class SubGraphTracker {
     entry: SubCanvasBundleEntry,
     parentLabel: string,
     depth: number,
-    ancestors: Set<string>
+    ancestors: Set<string>,
+    portalReadOnly = false
   ): QueuedSubGraph | null {
+    const isReadOnly = portalReadOnly || entry.doc['x-wb']?.readOnly === true
     const existing = this.assignedByKey.get(key)
-    if (existing) return existing
+    if (existing) {
+      if (isReadOnly) existing.readOnly = true
+      return existing
+    }
     if (depth > this.maxDepth || this.queue.length >= this.maxSubs) return null
     const id = `Sub${this.nextIndex++}`
     const nextAncestors = new Set(ancestors)
@@ -267,7 +364,8 @@ class SubGraphTracker {
       label: this.displayLabel(entry),
       parentLabel,
       depth,
-      ancestors: nextAncestors
+      ancestors: nextAncestors,
+      readOnly: isReadOnly
     }
     this.assignedByKey.set(key, item)
     this.queue.push(item)
@@ -295,12 +393,16 @@ class SubGraphTracker {
         return `[-> ${this.rootLabel} (cycle)]`
       }
 
+      const portalRo = node.subCanvasReadOnly === true
       const existing = this.assignedByKey.get(targetKey)
       if (existing) {
         if (ancestors.has(targetKey)) {
           return `[-> ${existing.id}: ${existing.label} (cycle)]`
         }
-        return `[${existing.id}: ${existing.label}]`
+        if (portalRo) existing.readOnly = true
+        const badgeRo =
+          portalRo || existing.entry.doc['x-wb']?.readOnly === true ? ' (read-only)' : ''
+        return `[${existing.id}: ${existing.label}${badgeRo}]`
       }
 
       const entry = this.bundle.entries[targetKey]
@@ -317,11 +419,12 @@ class SubGraphTracker {
         return stem ? `[Sub: ${stem} (missing)]` : null
       }
 
-      const item = this.assignExternal(targetKey, entry, fromLabel, nextDepth, ancestors)
+      const item = this.assignExternal(targetKey, entry, fromLabel, nextDepth, ancestors, portalRo)
       if (!item) {
         return `[Sub: ${label} (limit reached)]`
       }
-      return `[${item.id}: ${item.label}]`
+      const badgeRo = item.readOnly ? ' (read-only)' : ''
+      return `[${item.id}: ${item.label}${badgeRo}]`
     }
   }
 }
@@ -329,7 +432,8 @@ class SubGraphTracker {
 const defaultSubMarkerFormatter: SubMarkerFormatter = (node) => {
   if (!node.linkedCanvasFile) return null
   const stem = formatSubStem(node.linkedCanvasFile)
-  return stem ? `[Sub: ${stem}]` : null
+  if (!stem) return null
+  return node.subCanvasReadOnly ? `[Sub: ${stem} (read-only)]` : `[Sub: ${stem}]`
 }
 
 /**
@@ -342,6 +446,18 @@ function subCanvasLine(
 ): string[] {
   const marker = formatSubMarker(node)
   return marker ? [`${indent}${marker}`] : []
+}
+
+/**
+ * Emit `[File: <abs path>]` / `[Image: <abs path>]` marker line for a card
+ * linking to an external document or image (non-`.canvas` file nodes).
+ */
+function linkedFileLine(node: NormalizedNode, indent = '', baseDir?: string): string[] {
+  if (!node.linkedFile) return []
+  const absPath = sanitizeSubLabel(resolveLinkedFileAbsolutePath(node.linkedFile, baseDir))
+  if (!absPath) return []
+  const label = isImageFilePath(absPath) ? 'Image' : 'File'
+  return [`${indent}[${label}: ${absPath}]`]
 }
 
 /**
@@ -584,7 +700,8 @@ function renderPureTreeComponent(
   comp: ComponentGraph,
   nodeById: Map<string, NormalizedNode>,
   maxBodyChars: number,
-  formatSubMarker: SubMarkerFormatter = defaultSubMarkerFormatter
+  formatSubMarker: SubMarkerFormatter = defaultSubMarkerFormatter,
+  baseDir?: string
 ): string {
   const outEdges = new Map<string, NormalizedEdge[]>()
   const inDeg = new Map<string, number>()
@@ -605,20 +722,21 @@ function renderPureTreeComponent(
     if (!node) return
     const indent = '  '.repeat(depth)
     const relPrefix = incomingLabel ? `(${incomingLabel}) ` : ''
-    const tagSuffix = node.tag ? ` #${node.tag}` : ''
+    const metaSuffix = formatCardMetaSuffix(node)
     const truncatedBody = node.body ? truncateBody(node.body, maxBodyChars) : ''
 
     if (truncatedBody && isInlinePlainBody(truncatedBody)) {
       lines.push(
-        `${indent}- ${relPrefix}[${node.cid}] ${joinInlineTitleAndBody(node.title, truncatedBody)}${tagSuffix}`
+        `${indent}- ${relPrefix}[${node.cid}] ${joinInlineTitleAndBody(node.title, truncatedBody)}${metaSuffix}`
       )
     } else {
-      lines.push(`${indent}- ${relPrefix}[${node.cid}] ${node.title}${tagSuffix}`)
+      lines.push(`${indent}- ${relPrefix}[${node.cid}] ${node.title}${metaSuffix}`)
       if (truncatedBody) {
         lines.push(...formatBodyLines(truncatedBody, 'bullet', `${indent}  `))
       }
     }
     lines.push(...subCanvasLine(node, `${indent}  `, formatSubMarker))
+    lines.push(...linkedFileLine(node, `${indent}  `, baseDir))
 
     for (const edge of outEdges.get(nodeId) ?? []) {
       walk(edge.to, depth + 1, edge.label)
@@ -697,7 +815,8 @@ function renderDagCardSections(
   maxBodyChars: number,
   verbose: boolean,
   headingOffset = 0,
-  formatSubMarker: SubMarkerFormatter = defaultSubMarkerFormatter
+  formatSubMarker: SubMarkerFormatter = defaultSubMarkerFormatter,
+  baseDir?: string
 ): string {
   const multi = components.length > 1
   const blocks: string[] = []
@@ -722,13 +841,14 @@ function renderDagCardSections(
 
     const headingPrefix = mdHeading(multi ? 4 : 3, headingOffset)
     for (const node of ordered) {
-      const tagSuffix = node.tag ? ` #${node.tag}` : ''
-      const cardLines: string[] = [`${headingPrefix} [${node.cid}] ${node.title}${tagSuffix}`]
+      const metaSuffix = formatCardMetaSuffix(node)
+      const cardLines: string[] = [`${headingPrefix} [${node.cid}] ${node.title}${metaSuffix}`]
 
       if (node.body) {
         cardLines.push(...formatBodyLines(truncateBody(node.body, maxBodyChars), 'section'))
       }
       cardLines.push(...subCanvasLine(node, '', formatSubMarker))
+      cardLines.push(...linkedFileLine(node, '', baseDir))
 
       // Incident edge encoding (Talk like a Graph): localize immediate 1-hop neighborhood after body
       const inEdges = incoming.get(node.id) ?? []
@@ -770,6 +890,11 @@ export interface CompileOptions {
   prevSubCanvases?: SubCanvasBundle
   maxSubDepth?: number
   maxSubCanvases?: number
+  /**
+   * Directory used to resolve relative linked-document / image references into
+   * absolute paths (usually the canvas file's folder or the workspace root).
+   */
+  baseDir?: string
 }
 
 export interface CompileDiffResult {
@@ -801,6 +926,7 @@ function renderDocumentBody(
     headingOffset: number
     formatSubMarker: SubMarkerFormatter
     emptyLabel: string
+    baseDir?: string
   }
 ): RenderedBodyResult {
   const full = normalizeDoc(doc)
@@ -836,12 +962,18 @@ function renderDocumentBody(
     if (allPureTrees) {
       if (components.length === 1) {
         sections.push(
-          renderPureTreeComponent(components[0], nodeById, opts.maxBodyChars, opts.formatSubMarker)
+          renderPureTreeComponent(
+            components[0],
+            nodeById,
+            opts.maxBodyChars,
+            opts.formatSubMarker,
+            opts.baseDir
+          )
         )
       } else {
         components.forEach((comp, idx) => {
           sections.push(
-            `${h2} Flow ${idx + 1}\n${renderPureTreeComponent(comp, nodeById, opts.maxBodyChars, opts.formatSubMarker)}`
+            `${h2} Flow ${idx + 1}\n${renderPureTreeComponent(comp, nodeById, opts.maxBodyChars, opts.formatSubMarker, opts.baseDir)}`
           )
         })
       }
@@ -857,27 +989,59 @@ function renderDocumentBody(
     } else {
       sections.push(`${h2} Structure\n${renderMermaidOverview(components, nodeById)}`)
       sections.push(
-        `${h2} Cards\n${renderDagCardSections(components, nodeById, opts.maxBodyChars, opts.verbose, opts.headingOffset, opts.formatSubMarker)}`
+        `${h2} Cards\n${renderDagCardSections(components, nodeById, opts.maxBodyChars, opts.verbose, opts.headingOffset, opts.formatSubMarker, opts.baseDir)}`
       )
     }
   }
 
   if (isolatedNodes.length > 0) {
-    const isoLines: string[] = []
-    for (const node of isolatedNodes) {
-      const tag = node.tag ? ` #${node.tag}` : ''
+    const renderIsoCard = (node: NormalizedNode, includeGroup: boolean): string[] => {
+      const metaSuffix = formatCardMetaSuffix(node, includeGroup)
       const truncatedBody = node.body ? truncateBody(node.body, opts.maxBodyChars) : ''
+      const out: string[] = []
       if (truncatedBody && isInlinePlainBody(truncatedBody)) {
-        isoLines.push(`- [${node.cid}] ${joinInlineTitleAndBody(node.title, truncatedBody)}${tag}`)
+        out.push(`- [${node.cid}] ${joinInlineTitleAndBody(node.title, truncatedBody)}${metaSuffix}`)
       } else {
-        isoLines.push(`- [${node.cid}] ${node.title}${tag}`)
+        out.push(`- [${node.cid}] ${node.title}${metaSuffix}`)
         if (truncatedBody) {
-          isoLines.push(...formatBodyLines(truncatedBody, 'bullet', '  '))
+          out.push(...formatBodyLines(truncatedBody, 'bullet', '  '))
         }
       }
-      isoLines.push(...subCanvasLine(node, '  ', opts.formatSubMarker))
+      out.push(...subCanvasLine(node, '  ', opts.formatSubMarker))
+      out.push(...linkedFileLine(node, '  ', opts.baseDir))
+      return out
     }
-    sections.push(`${h2} Unconnected\n${isoLines.join('\n')}`)
+
+    const hasGroupedIso = isolatedNodes.some((n) => Boolean(n.groupLabel))
+    if (!hasGroupedIso) {
+      const isoLines: string[] = []
+      for (const node of isolatedNodes) {
+        isoLines.push(...renderIsoCard(node, false))
+      }
+      sections.push(`${h2} Unconnected\n${isoLines.join('\n')}`)
+    } else {
+      const ungrouped: NormalizedNode[] = []
+      const grouped = new Map<string, NormalizedNode[]>()
+      for (const node of isolatedNodes) {
+        if (!node.groupLabel) {
+          ungrouped.push(node)
+        } else {
+          const list = grouped.get(node.groupLabel) ?? []
+          list.push(node)
+          grouped.set(node.groupLabel, list)
+        }
+      }
+      const blocks: string[] = []
+      if (ungrouped.length > 0) {
+        blocks.push(ungrouped.flatMap((n) => renderIsoCard(n, false)).join('\n'))
+      }
+      const h3 = mdHeading(3, opts.headingOffset)
+      for (const [groupLabel, groupNodes] of grouped) {
+        const groupBody = groupNodes.flatMap((n) => renderIsoCard(n, false)).join('\n')
+        blocks.push(`${h3} Group: ${groupLabel}\n${groupBody}`)
+      }
+      sections.push(`${h2} Unconnected\n${blocks.join('\n\n')}`)
+    }
   }
 
   if (nodes.length === 0) {
@@ -930,11 +1094,15 @@ export function compileCanvasToMarkdown(
     selectedNodeIds: options.selectedNodeIds,
     headingOffset: 0,
     formatSubMarker: rootFormatter,
-    emptyLabel: '(empty canvas)'
+    emptyLabel: '(empty canvas)',
+    baseDir: options.baseDir
   })
 
   const heading = partial ? `# ${title} (Selection: ${rendered.cardCount} cards)` : `# ${title}`
-  const sections: string[] = []
+  const headerLines: string[] = [heading]
+  if (doc['x-wb']?.readOnly === true) {
+    headerLines.push('> Read-only canvas (CLI writes blocked).')
+  }
 
   if (verbose) {
     const topoLabel =
@@ -943,12 +1111,12 @@ export function compileCanvasToMarkdown(
         : rendered.topology === 'tree'
           ? 'Tree outline'
           : 'Empty'
-    sections.push(
-      `${heading}\n> ${rendered.cardCount} cards · ${rendered.edgeCount} edges · ${rendered.componentCount} flows · ${topoLabel}`
+    headerLines.push(
+      `> ${rendered.cardCount} cards · ${rendered.edgeCount} edges · ${rendered.componentCount} flows · ${topoLabel}`
     )
-  } else {
-    sections.push(heading)
   }
+
+  const sections: string[] = [headerLines.join('\n')]
 
   sections.push(...rendered.sections)
 
@@ -969,7 +1137,8 @@ export function compileCanvasToMarkdown(
         verbose,
         headingOffset: 2,
         formatSubMarker: subFormatter,
-        emptyLabel: '(empty)'
+        emptyLabel: '(empty)',
+        baseDir: options.baseDir
       })
       subBlocks.push(`${tracker.formatHeading(item)}\n${subBody.sections.join('\n\n')}`)
     }
@@ -1002,19 +1171,21 @@ function renderDiffCard(
   maxBodyChars: number,
   headingOffset = 0,
   formatSubMarker: SubMarkerFormatter = defaultSubMarkerFormatter,
-  previousCid?: string
+  previousCid?: string,
+  baseDir?: string
 ): string {
   // Card IDs can be renumbered while the internal node id stays put. Surface the old
   // ID right after the new one so Agents can still trace references from older feeds.
   const renameNote = previousCid ? ` (renamed from [${previousCid}])` : ''
   const lines: string[] = [
-    `${mdHeading(3, headingOffset)} [${node.cid}]${renameNote} ${node.title}${node.tag ? ` #${node.tag}` : ''}`
+    `${mdHeading(3, headingOffset)} [${node.cid}]${renameNote} ${node.title}${formatCardMetaSuffix(node)}`
   ]
 
   if (node.body) {
     lines.push(...formatBodyLines(truncateBody(node.body, maxBodyChars), 'section'))
   }
   lines.push(...subCanvasLine(node, '', formatSubMarker))
+  lines.push(...linkedFileLine(node, '', baseDir))
 
   const incoming = edges.filter((e) => e.to === node.id)
   const outgoing = edges.filter((e) => e.from === node.id)
@@ -1041,7 +1212,10 @@ function cardDigest(node: NormalizedNode): string {
     node.title,
     node.body,
     node.tag ?? '',
-    node.linkedCanvasFile ?? ''
+    node.linkedCanvasFile ?? '',
+    node.linkedFile ?? '',
+    node.aiEditable ? '1' : '0',
+    node.subCanvasReadOnly ? '1' : '0'
   ].join('\u0000')
 }
 
@@ -1070,7 +1244,8 @@ function computeSingleDocDiff(
   nextDoc: CanvasDoc,
   maxBodyChars: number,
   headingOffset: number,
-  formatSubMarker: SubMarkerFormatter
+  formatSubMarker: SubMarkerFormatter,
+  baseDir?: string
 ): SingleDocDiffResult {
   const prev = normalizeDoc(prevDoc)
   const next = normalizeDoc(nextDoc)
@@ -1130,7 +1305,16 @@ function computeSingleDocDiff(
     sections.push(
       `${h2} Added Cards\n${added
         .map((n) =>
-          renderDiffCard(n, next.edges, next.nodeById, maxBodyChars, headingOffset, formatSubMarker)
+          renderDiffCard(
+            n,
+            next.edges,
+            next.nodeById,
+            maxBodyChars,
+            headingOffset,
+            formatSubMarker,
+            undefined,
+            baseDir
+          )
         )
         .join('\n\n')}`
     )
@@ -1147,7 +1331,8 @@ function computeSingleDocDiff(
             maxBodyChars,
             headingOffset,
             formatSubMarker,
-            change.previousCid
+            change.previousCid,
+            baseDir
           )
         )
         .join('\n\n')}`
@@ -1189,6 +1374,7 @@ interface ReachableSubInfo {
   parentLabel: string
   depth: number
   ancestors: Set<string>
+  readOnly: boolean
 }
 
 /**
@@ -1221,6 +1407,7 @@ function collectReachableSubCanvases(
   maxSubs: number
 ): ReachableSubInfo[] {
   const result: ReachableSubInfo[] = []
+  const byKey = new Map<string, ReachableSubInfo>()
   const seen = new Set<string>([bundle.rootKey])
   const queue: {
     key: string
@@ -1239,16 +1426,23 @@ function collectReachableSubCanvases(
   ]
 
   let cursor = 0
-  while (cursor < queue.length && result.length < maxSubs) {
+  while (cursor < queue.length) {
     const cur = queue[cursor++]
     if (cur.depth >= maxDepth) continue
     const normalized = normalizeDoc(cur.doc)
     for (const node of normalized.nodes) {
       if (!node.linkedCanvasFile) continue
       const targetKey = bundle.refMap[`${cur.key}::${node.linkedCanvasFile.trim()}`]
-      if (!targetKey || seen.has(targetKey)) continue
+      if (!targetKey) continue
       const entry = bundle.entries[targetKey]
       if (!entry) continue
+      const isRo = node.subCanvasReadOnly === true || entry.doc['x-wb']?.readOnly === true
+      const existing = byKey.get(targetKey)
+      if (existing) {
+        if (isRo) existing.readOnly = true
+        continue
+      }
+      if (seen.has(targetKey) || result.length >= maxSubs) continue
       seen.add(targetKey)
       const nextAncestors = new Set(cur.ancestors)
       nextAncestors.add(targetKey)
@@ -1257,10 +1451,11 @@ function collectReachableSubCanvases(
         entry,
         parentLabel: cur.label,
         depth: cur.depth + 1,
-        ancestors: nextAncestors
+        ancestors: nextAncestors,
+        readOnly: isRo
       }
+      byKey.set(targetKey, info)
       result.push(info)
-      if (result.length >= maxSubs) break
       queue.push({
         key: targetKey,
         label: tracker.displayLabel(entry),
@@ -1299,7 +1494,14 @@ export function compileCanvasDiffToMarkdown(
       )
     : defaultSubMarkerFormatter
 
-  const rootDiff = computeSingleDocDiff(prevDoc, nextDoc, maxBodyChars, 0, rootFormatter)
+  const rootDiff = computeSingleDocDiff(
+    prevDoc,
+    nextDoc,
+    maxBodyChars,
+    0,
+    rootFormatter,
+    options.baseDir
+  )
 
   const subBlocks: string[] = []
   let subCanvasChangedCount = 0
@@ -1323,7 +1525,8 @@ export function compileCanvasDiffToMarkdown(
         verbose,
         headingOffset: 2,
         formatSubMarker: subFormatter,
-        emptyLabel: '(empty)'
+        emptyLabel: '(empty)',
+        baseDir: options.baseDir
       })
       subBlocks.push(`${tracker.formatHeading(item)}\n${subBody.sections.join('\n\n')}`)
     }
@@ -1347,7 +1550,8 @@ export function compileCanvasDiffToMarkdown(
             info.entry,
             info.parentLabel,
             info.depth,
-            info.ancestors
+            info.ancestors,
+            info.readOnly
           )
           if (!item) continue
           subCanvasChangedCount += 1
@@ -1365,7 +1569,8 @@ export function compileCanvasDiffToMarkdown(
               verbose,
               headingOffset: 2,
               formatSubMarker: subFormatter,
-              emptyLabel: '(empty)'
+              emptyLabel: '(empty)',
+              baseDir: options.baseDir
             })
             const suffix = cur.key === info.key ? '(added)' : undefined
             subBlocks.push(`${tracker.formatHeading(cur, suffix)}\n${subBody.sections.join('\n\n')}`)
@@ -1379,7 +1584,8 @@ export function compileCanvasDiffToMarkdown(
           info.entry.doc,
           maxBodyChars,
           2,
-          defaultSubMarkerFormatter
+          defaultSubMarkerFormatter,
+          options.baseDir
         )
         if (!probeDiff.hasChanges) continue
 
@@ -1388,7 +1594,8 @@ export function compileCanvasDiffToMarkdown(
           info.entry,
           info.parentLabel,
           info.depth,
-          info.ancestors
+          info.ancestors,
+          info.readOnly
         )
         if (!item) continue
         subCanvasChangedCount += 1
@@ -1404,7 +1611,8 @@ export function compileCanvasDiffToMarkdown(
           info.entry.doc,
           maxBodyChars,
           2,
-          subFormatter
+          subFormatter,
+          options.baseDir
         )
         subBlocks.push(
           `${tracker.formatHeading(item, '(diff)', rootLinkCids.get(info.key))}\n${subDiff.sections.join('\n\n')}`
@@ -1424,7 +1632,8 @@ export function compileCanvasDiffToMarkdown(
             verbose,
             headingOffset: 2,
             formatSubMarker: nestedFormatter,
-            emptyLabel: '(empty)'
+            emptyLabel: '(empty)',
+            baseDir: options.baseDir
           })
           subBlocks.push(`${tracker.formatHeading(nested)}\n${nestedBody.sections.join('\n\n')}`)
         }
@@ -1433,10 +1642,12 @@ export function compileCanvasDiffToMarkdown(
   }
 
   const hasChanges = rootDiff.hasChanges || subCanvasChangedCount > 0
+  const rootReadOnlyNotice =
+    nextDoc['x-wb']?.readOnly === true ? '\n> Read-only canvas (CLI writes blocked).' : ''
 
   if (!hasChanges) {
     return {
-      markdown: `# ${title} (Incremental Diff)\n\n(no changes since last feed)\n`,
+      markdown: `# ${title} (Incremental Diff)${rootReadOnlyNotice}\n\n(no changes since last feed)\n`,
       hasChanges: false,
       addedCount: 0,
       updatedCount: 0,
@@ -1457,7 +1668,7 @@ export function compileCanvasDiffToMarkdown(
   }
 
   const lines: string[] = [
-    `# ${title} (Incremental Diff)`,
+    `# ${title} (Incremental Diff)${rootReadOnlyNotice}`,
     `> ${summaryParts.join(' · ')} (refer to full canvas file if broader context is needed)`,
     ...rootDiff.sections
   ]

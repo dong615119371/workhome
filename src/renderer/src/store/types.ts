@@ -1,3 +1,5 @@
+import type { CanvasClipboardPayload } from '@/lib/canvasSelection'
+import type { AlignMode, DistributeAxis } from '@shared/canvasArrange'
 import type { StateCreator } from 'zustand'
 import type { Connection, Edge, EdgeChange, Node, NodeChange } from '@xyflow/react'
 import type { MessageKey } from '@shared/i18n'
@@ -31,6 +33,12 @@ export interface CardNodeData extends Record<string, unknown> {
   rawFile?: string
   /** Original `url` for JSON Canvas link nodes. */
   rawUrl?: string
+  /** Whitelist authorization allowing CLI `workhome card edit` to modify this card in-place. */
+  aiEditable?: boolean
+  /** Human anti-misclick lock preventing drag, resize, delete, and accidental edits. */
+  locked?: boolean
+  /** Marks a sub-canvas portal link as read-only reference in compiled output. */
+  subCanvasReadOnly?: boolean
 }
 
 export interface SemanticEdgeData extends Record<string, unknown> {
@@ -40,7 +48,7 @@ export interface SemanticEdgeData extends Record<string, unknown> {
   isNew?: boolean
 }
 
-export type WorkbenchNode = Node<CardNodeData, 'card'>
+export type WorkbenchNode = Node<CardNodeData, 'card' | 'group'>
 export type WorkbenchEdge = Edge<SemanticEdgeData, 'semantic'>
 
 /** Static tabs store an i18n key so their titles re-localize instantly. */
@@ -51,7 +59,13 @@ export interface LocalizedTabTitle {
 
 export type RightTab =
   | ({ id: string; type: 'newtab'; title: string } & LocalizedTabTitle)
-  | ({ id: string; type: 'terminal'; title: string; customTitle?: boolean } & LocalizedTabTitle)
+  | ({
+      id: string
+      type: 'terminal'
+      title: string
+      customTitle?: boolean
+      autoCommandNamed?: boolean
+    } & LocalizedTabTitle)
   | ({ id: string; type: 'files'; title: string } & LocalizedTabTitle)
   | ({
       id: string
@@ -90,9 +104,11 @@ export interface SaveController {
 
 export interface WorkspaceSlice {
   workspaceFolder: string
+  recentWorkspaces: string[]
   canvases: CanvasFileSummary[]
   activeCanvasPath: string | null
   activeCanvasName: string
+  activeCanvasReadOnly: boolean
   saveState: 'saved' | 'saving' | 'dirty'
   canvasBreadcrumbs: { path: string; name: string }[]
   lastFedDocByCanvas: Record<string, CanvasDoc>
@@ -100,6 +116,7 @@ export interface WorkspaceSlice {
 
   initWorkspace: () => Promise<void>
   selectWorkspaceFolder: () => Promise<void>
+  openWorkspaceFolder: (folderPath: string) => Promise<void>
   refreshCanvases: () => Promise<void>
   syncAfterFileSystemMutation: (removedOrMovedPath?: string) => Promise<void>
   handleExternalFsChange: (event: WorkspaceExternalChangeEvent) => Promise<void>
@@ -115,6 +132,7 @@ export interface WorkspaceSlice {
     name: string,
     opts?: { attachToNodeId?: string }
   ) => Promise<void>
+  createSubCanvasUnder: (parentCanvasPath: string, name: string) => Promise<void>
   insertSubCanvasLinkCard: (
     x: number,
     y: number,
@@ -127,6 +145,18 @@ export interface WorkspaceSlice {
     canvasName?: string
   ) => void
   unlinkSubCanvasFromCard: (nodeId: string) => void
+  setCanvasReadOnly: (filePath: string, readOnly: boolean) => Promise<void>
+  setSubCanvasPortalReadOnly: (nodeId: string, readOnly: boolean) => Promise<void>
+  extractSelectionToSubCanvas: (selectedIds: string[], name: string) => Promise<void>
+  pickAndInsertLinkedFilesAt: (x: number, y: number) => Promise<void>
+  pickAndLinkFileToCard: (nodeId: string) => Promise<void>
+  insertLinkedFileCardsAt: (
+    x: number,
+    y: number,
+    files: { fullPath: string; name?: string }[]
+  ) => void
+  pasteImageAt: (x: number, y: number, base64Data: string, mimeType: string) => Promise<void>
+  unlinkFileFromCard: (nodeId: string) => void
   recordFedDoc: (
     canvasPath: string,
     doc: CanvasDoc,
@@ -149,11 +179,13 @@ export interface CanvasSlice {
   nextCid: number
   past: GraphSnapshot[]
   future: GraphSnapshot[]
-  clipboardCard: CopiedCard | null
+  clipboardCard: CanvasClipboardPayload | null
   activeEdgeId: string | null
   editingBodyNodeId: string | null
   editingCidNodeId: string | null
   focusNodeRequest: { nodeId: string; seq: number } | null
+  focusNodesRequest: { nodeIds: string[]; seq: number } | null
+  recentlyMutatedIds: string[]
 
   onNodesChange: (changes: NodeChange<WorkbenchNode>[]) => void
   onEdgesChange: (changes: EdgeChange<WorkbenchEdge>[]) => void
@@ -166,16 +198,48 @@ export interface CanvasSlice {
       body?: string
       cidPrefix?: string
       linkedCanvasFile?: string
+      rawNodeType?: 'file' | 'link'
+      rawFile?: string
+      width?: number
+      height?: number
       colorPreset?: CardColorPreset
     }
   ) => string
+  addGroupAt: (
+    x: number,
+    y: number,
+    initial?: {
+      title?: string
+      width?: number
+      height?: number
+      colorPreset?: CardColorPreset
+    }
+  ) => string
+  wrapSelectionInGroup: (ids: string[], title?: string) => string | null
+  arrangeSelectedNodes: (
+    action:
+      | { kind: 'align'; mode: AlignMode }
+      | { kind: 'distribute'; axis: DistributeAxis }
+      | { kind: 'tidy' },
+    ids?: string[]
+  ) => void
   updateCardData: (id: string, patch: Partial<CardNodeData>) => void
+  updateNodesData: (ids: string[], patch: Partial<CardNodeData>) => void
   renameCardCid: (id: string, rawCid: string) => { ok: boolean; error?: string; cid?: string }
   deleteNode: (id: string) => void
+  deleteNodes: (ids: string[]) => void
   disconnectNode: (id: string) => void
+  disconnectNodes: (ids: string[]) => void
   copyNode: (id: string) => void
+  copyNodes: (ids: string[]) => void
   duplicateNode: (id: string) => void
+  duplicateNodes: (ids: string[]) => void
   pasteCardAt: (x: number, y: number) => void
+  replaceGraphWithHistory: (
+    nodes: WorkbenchNode[],
+    edges: WorkbenchEdge[],
+    nextCCid?: number
+  ) => void
   updateEdgeData: (id: string, patch: Partial<SemanticEdgeData>) => void
   reverseEdge: (id: string) => void
   deleteEdge: (id: string) => void
@@ -183,6 +247,8 @@ export interface CanvasSlice {
   setEditingBodyNodeId: (id: string | null) => void
   setEditingCidNodeId: (id: string | null) => void
   requestFocusNode: (nodeId: string) => void
+  requestFocusNodes: (nodeIds: string[]) => void
+  clearRecentlyMutated: () => void
   undo: () => void
   redo: () => void
 }
@@ -196,6 +262,7 @@ export interface DockSlice {
   setActiveRightTab: (tabId: string) => void
   setFeedTargetTerminalTabId: (tabId: string | null) => void
   renameRightTab: (tabId: string, newTitle: string) => void
+  setTerminalAutoTitle: (tabId: string, baseTitle: string, markCommandNamed?: boolean) => void
   openNewRightTab: () => void
   openRightFeatureTab: (
     kind: 'terminal' | 'files' | 'browser' | 'compile' | 'review',
@@ -225,6 +292,7 @@ export type SettingsTabId = 'canvas' | 'terminal' | 'compile' | 'about'
 export type SubCanvasDialogTarget =
   | { mode: 'create-at'; x: number; y: number }
   | { mode: 'attach-card'; nodeId: string }
+  | { mode: 'extract-selection'; selectedIds: string[] }
 
 export interface UiSettingsSlice {
   theme: ThemeMode

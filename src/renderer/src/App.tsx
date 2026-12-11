@@ -17,8 +17,11 @@ import { WorkspaceSidebar } from '@/components/WorkspaceSidebar'
 import { CanvasView } from '@/components/CanvasView'
 import { RightDock, type RightDockHandle } from '@/components/right-dock/RightDock'
 import { CommandPalette } from '@/components/CommandPalette'
-import { SettingsDialog } from '@/components/SettingsDialog'
 import { Button, Tooltip, TooltipProvider } from '@/components/ui/primitives'
+
+const SettingsDialog = React.lazy(() =>
+  import('@/components/SettingsDialog').then((m) => ({ default: m.SettingsDialog }))
+)
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
 
@@ -43,6 +46,7 @@ export function App(): React.JSX.Element {
   const setRightDockMaximized = useWorkbenchStore((s) => s.setRightDockMaximized)
   const toggleRightDockMaximized = useWorkbenchStore((s) => s.toggleRightDockMaximized)
   const setCommandPaletteOpen = useWorkbenchStore((s) => s.setCommandPaletteOpen)
+  const settingsOpen = useWorkbenchStore((s) => s.settingsOpen)
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen)
   const initWorkspace = useWorkbenchStore((s) => s.initWorkspace)
   const handleExternalFsChange = useWorkbenchStore((s) => s.handleExternalFsChange)
@@ -184,9 +188,15 @@ export function App(): React.JSX.Element {
           hasSubCanvasLinks && activePath && window.workbench.loadSubCanvasBundle
             ? await window.workbench.loadSubCanvasBundle(activePath, rawDoc).catch(() => undefined)
             : undefined
+        const compileBaseDir =
+          workspaceFolder ||
+          (activePath
+            ? activePath.slice(0, Math.max(activePath.lastIndexOf('/'), activePath.lastIndexOf('\\')))
+            : '')
         const compileOptions = {
           ...toCompileOptions(curSettings, activeCanvasName),
-          ...(subCanvases ? { subCanvases } : {})
+          ...(subCanvases ? { subCanvases } : {}),
+          ...(compileBaseDir ? { baseDir: compileBaseDir } : {})
         }
 
         const writeAndFeed = async (
@@ -539,7 +549,11 @@ export function App(): React.JSX.Element {
             }
           />
 
-          <SettingsDialog />
+          {settingsOpen && (
+            <React.Suspense fallback={null}>
+              <SettingsDialog />
+            </React.Suspense>
+          )}
 
           {lastToast && (
             <div className="wb-toast-in pointer-events-none fixed bottom-14 left-1/2 z-50 -translate-x-1/2 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-1.5 text-xs whitespace-nowrap text-[var(--text-primary)] shadow-md">

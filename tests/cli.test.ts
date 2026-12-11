@@ -14,8 +14,9 @@ function writeCanvasDoc(
 }
 
 function seedLinkedWorkspace(workspaceFolder: string) {
-  const mainPath = path.join(workspaceFolder, '主画布.canvas')
-  const childPath = path.join(workspaceFolder, 'child.canvas')
+  const canvasesDir = path.join(workspaceFolder, '.workbench', 'canvases')
+  const mainPath = path.join(canvasesDir, '主画布.canvas')
+  const childPath = path.join(canvasesDir, 'child.canvas')
   const notesPath = path.join(workspaceFolder, 'notes.md')
   const compiledPath = path.join(workspaceFolder, '.workbench', 'out', '主画布.md')
 
@@ -481,6 +482,268 @@ describe('workhome CLI API', () => {
       expect(parsed.error).toContain('workhome canvas create')
     }
 
+    // canvas edit and edge edit stay hard-blocked even after card edit carve-out
+    for (const args of [
+      ['canvas', 'edit', '受保护画布', '--json'],
+      ['edge', 'edit', 'e1', '--json'],
+      ['card', 'patch', 'C1', '--json']
+    ]) {
+      const res = runCli(args, { cwd: tmpDir, env: { WORKHOME_WORKSPACE: tmpDir } })
+      expect(res.exitCode).toBe(2)
+      expect(JSON.parse(res.stderr).code).toBe('FORBIDDEN_DESTRUCTIVE_OP')
+    }
+
     expect(fs.readFileSync(filePath, 'utf8')).toBe(beforeBytes)
+  })
+
+  it('supports whitelist-only card edit on [editable] cards and rejects unprotected, locked, and read-only canvases with exitCode 2', () => {
+    const mainPath = path.join(tmpDir, '.workbench', 'canvases', '协作板.canvas')
+    const subPath = path.join(tmpDir, '.workbench', 'canvases', 'sub.canvas')
+    writeCanvasDoc(mainPath, {
+      'x-wb': { version: 1, nextCid: 5 },
+      nodes: [
+        {
+          id: 'n-edit',
+          type: 'text',
+          x: 40,
+          y: 50,
+          width: 280,
+          height: 140,
+          text: '# 旧标题\n\n旧正文',
+          'x-wb': {
+            cid: 'C1',
+            title: '旧标题',
+            body: '旧正文',
+            tag: 'draft',
+            colorPreset: 'stone',
+            collapsed: true,
+            aiEditable: true
+          }
+        },
+        {
+          id: 'n-prot',
+          type: 'text',
+          x: 400,
+          y: 50,
+          width: 260,
+          height: 120,
+          text: '# 人类原卡',
+          'x-wb': { cid: 'C2', title: '人类原卡', body: '禁止改写' }
+        },
+        {
+          id: 'n-lock',
+          type: 'text',
+          x: 700,
+          y: 50,
+          width: 260,
+          height: 120,
+          text: '# 锁定卡',
+          'x-wb': { cid: 'C3', title: '锁定卡', aiEditable: true, locked: true }
+        },
+        {
+          id: 'n-portal',
+          type: 'file',
+          file: 'sub.canvas',
+          x: 40,
+          y: 260,
+          width: 240,
+          height: 120,
+          'x-wb': { cid: 'C4', title: '子画布入口', aiEditable: true }
+        }
+      ],
+      edges: []
+    })
+    writeCanvasDoc(subPath, {
+      'x-wb': { version: 1, nextCid: 3 },
+      nodes: [
+        {
+          id: 's1',
+          type: 'text',
+          x: 0,
+          y: 0,
+          width: 240,
+          height: 120,
+          text: '# 子卡未授权',
+          'x-wb': { cid: 'A1', title: '子卡未授权', body: '不可继承' }
+        },
+        {
+          id: 's2',
+          type: 'text',
+          x: 300,
+          y: 0,
+          width: 240,
+          height: 120,
+          text: '# 子卡已授权',
+          'x-wb': { cid: 'A2', title: '子卡已授权', aiEditable: true }
+        }
+      ],
+      edges: []
+    })
+    writeWorkspaceSessionState(tmpDir, mainPath, '协作板')
+    const env = { WORKHOME_WORKSPACE: tmpDir }
+
+    // Read APIs expose readOnly, aiEditable, and locked flags
+    const readRes = runCli(['canvas', 'read', '--json'], { cwd: tmpDir, env })
+    expect(readRes.exitCode).toBe(0)
+    const readJson = JSON.parse(readRes.stdout)
+    expect(readJson.readOnly).toBe(false)
+    expect(readJson.cards.find((c: { cid: string }) => c.cid === 'C1').aiEditable).toBe(true)
+    expect(readJson.cards.find((c: { cid: string }) => c.cid === 'C2').aiEditable).toBe(false)
+    expect(readJson.cards.find((c: { cid: string }) => c.cid === 'C3').locked).toBe(true)
+
+    const getRes = runCli(['card', 'get', 'C3', '--json'], { cwd: tmpDir, env })
+    expect(getRes.exitCode).toBe(0)
+    expect(JSON.parse(getRes.stdout).card.locked).toBe(true)
+    expect(JSON.parse(getRes.stdout).card.aiEditable).toBe(true)
+
+    // Happy path: edit authorized C1 in-place (including space-separated `--collapsed false`)
+    const editRes = runCli(
+      [
+        'card',
+        'edit',
+        'C1',
+        '--title',
+        '新标题',
+        '--body',
+        '新正文内容',
+        '--tag',
+        'final',
+        '--color',
+        'glow',
+        '--collapsed',
+        'false',
+        '--json'
+      ],
+      { cwd: tmpDir, env }
+    )
+    expect(editRes.exitCode).toBe(0)
+    const editedPayload = JSON.parse(editRes.stdout)
+    expect(editedPayload.action).toBe('card.edit')
+    expect(editedPayload.card).toEqual({
+      id: 'n-edit',
+      cid: 'C1',
+      title: '新标题',
+      color: 'glow'
+    })
+    const docAfterEdit = readCanvasFile(mainPath, tmpDir)
+    const c1 = docAfterEdit.nodes.find((n) => n.id === 'n-edit')!
+    expect(c1.x).toBe(40)
+    expect(c1.y).toBe(50)
+    expect(c1.text).toBe('# 新标题\n\n新正文内容')
+    expect(c1['x-wb']).toEqual({
+      cid: 'C1',
+      title: '新标题',
+      body: '新正文内容',
+      tag: 'final',
+      colorPreset: 'glow',
+      collapsed: false,
+      aiEditable: true
+    })
+
+    // Unprotected card C2 -> exitCode 2 CARD_NOT_AI_EDITABLE without writing
+    const mainBeforeReject = fs.readFileSync(mainPath, 'utf8')
+    const protRes = runCli(['card', 'edit', 'C2', '--title', '越权', '--json'], { cwd: tmpDir, env })
+    expect(protRes.exitCode).toBe(2)
+    expect(JSON.parse(protRes.stderr).code).toBe('CARD_NOT_AI_EDITABLE')
+    expect(fs.readFileSync(mainPath, 'utf8')).toBe(mainBeforeReject)
+
+    // Locked card C3 -> exitCode 2 CARD_LOCKED without writing
+    const lockRes = runCli(['card', 'edit', 'C3', '--title', '强改', '--json'], { cwd: tmpDir, env })
+    expect(lockRes.exitCode).toBe(2)
+    expect(JSON.parse(lockRes.stderr).code).toBe('CARD_LOCKED')
+    expect(fs.readFileSync(mainPath, 'utf8')).toBe(mainBeforeReject)
+
+    // Sub-canvas permissions never inherit from C4 portal: A1 rejected, explicit `--canvas sub.canvas` A2 allowed
+    const subBefore = fs.readFileSync(subPath, 'utf8')
+    const subReject = runCli(
+      ['card', 'edit', 'A1', '--canvas', 'sub.canvas', '--title', '越权子卡', '--json'],
+      { cwd: tmpDir, env }
+    )
+    expect(subReject.exitCode).toBe(2)
+    expect(JSON.parse(subReject.stderr).code).toBe('CARD_NOT_AI_EDITABLE')
+    expect(fs.readFileSync(subPath, 'utf8')).toBe(subBefore)
+
+    const subOk = runCli(
+      ['card', 'edit', 'A2', '--canvas', 'sub.canvas', '--body', '子卡已更新', '--json'],
+      { cwd: tmpDir, env }
+    )
+    expect(subOk.exitCode).toBe(0)
+    expect(readCanvasFile(subPath, tmpDir).nodes.find((n) => n.id === 's2')?.['x-wb']?.body).toBe(
+      '子卡已更新'
+    )
+
+    // Read-only canvas blocks propose, card add, edge add, and card edit with exitCode 2 CANVAS_READ_ONLY
+    const roPath = path.join(tmpDir, '.workbench', 'canvases', '只读图.canvas')
+    writeCanvasDoc(roPath, {
+      'x-wb': { version: 1, nextCid: 3, readOnly: true },
+      nodes: [
+        {
+          id: 'ro1',
+          type: 'text',
+          x: 0,
+          y: 0,
+          width: 240,
+          height: 120,
+          text: '# 只读卡1',
+          'x-wb': { cid: 'C1', title: '只读卡1', aiEditable: true }
+        },
+        {
+          id: 'ro2',
+          type: 'text',
+          x: 300,
+          y: 0,
+          width: 240,
+          height: 120,
+          text: '# 只读卡2',
+          'x-wb': { cid: 'C2', title: '只读卡2' }
+        }
+      ],
+      edges: []
+    })
+    const roBytes = fs.readFileSync(roPath, 'utf8')
+
+    // status & canvas list surface readOnly boolean
+    const statusJson = JSON.parse(runCli(['status', '--json'], { cwd: tmpDir, env }).stdout)
+    expect(statusJson.canvases.find((c: { name: string }) => c.name === '只读图').readOnly).toBe(true)
+    expect(statusJson.canvases.find((c: { name: string }) => c.name === '协作板').readOnly).toBe(false)
+    const listJson = JSON.parse(runCli(['canvas', 'list', '--json'], { cwd: tmpDir, env }).stdout)
+    expect(listJson.canvases.find((c: { name: string }) => c.name === '只读图').readOnly).toBe(true)
+
+    const roCalls = [
+      ['card', 'edit', 'C1', '--canvas', '只读图', '--title', '改写', '--json'],
+      ['card', 'add', '--canvas', '只读图', '--title', '新增卡', '--json'],
+      ['edge', 'add', '--canvas', '只读图', '--from', 'C1', '--to', 'C2', '--json'],
+      [
+        'canvas',
+        'propose',
+        '--canvas',
+        '只读图',
+        '--data',
+        JSON.stringify({ cards: [{ title: 'AI 提案' }] }),
+        '--json'
+      ]
+    ]
+    for (const args of roCalls) {
+      const res = runCli(args, { cwd: tmpDir, env })
+      expect(res.exitCode).toBe(2)
+      expect(JSON.parse(res.stderr).code).toBe('CANVAS_READ_ONLY')
+    }
+    expect(fs.readFileSync(roPath, 'utf8')).toBe(roBytes)
+
+    // Docs document card edit, read-only canvases, and explicit --canvas sub-canvas scope
+    const help = runCli(['--help'], { cwd: tmpDir, env }).stdout
+    expect(help).toContain('workhome card edit')
+    expect(help).toContain('(read-only)')
+    expect(help).toContain('--canvas <sub.canvas>')
+    const guide = runCli(['guide'], { cwd: tmpDir, env }).stdout
+    expect(guide).toContain('只读图 (read-only)')
+    expect(guide).toContain('workhome card edit')
+    const schema = JSON.parse(runCli(['schema'], { cwd: tmpDir, env }).stdout)
+    expect(schema.authorizedWriteCommands.cardEdit.errorCodes).toEqual([
+      'CANVAS_READ_ONLY',
+      'CARD_NOT_AI_EDITABLE',
+      'CARD_LOCKED'
+    ])
+    expect(schema.readOnlyCommands.canvasList.itemFields).toContain('readOnly')
   })
 })

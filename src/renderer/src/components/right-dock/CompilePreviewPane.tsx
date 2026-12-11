@@ -122,14 +122,24 @@ export function CompilePreviewPane({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceFolder, activeCanvasPath, linkedRefsSignature, canvases])
 
+  const baseDir = React.useMemo(() => {
+    if (workspaceFolder) return workspaceFolder
+    if (activeCanvasPath) {
+      const idx = Math.max(activeCanvasPath.lastIndexOf('/'), activeCanvasPath.lastIndexOf('\\'))
+      if (idx > 0) return activeCanvasPath.slice(0, idx)
+    }
+    return undefined
+  }, [activeCanvasPath, workspaceFolder])
+
   const fullCompiled = React.useMemo(
     () =>
       compileCanvasToMarkdown(getCurrentRawDoc(), {
         ...toCompileOptions({ maxBodyChars: settings.maxBodyChars }, activeCanvasName),
-        ...(subCanvases ? { subCanvases } : {})
+        ...(subCanvases ? { subCanvases } : {}),
+        ...(baseDir ? { baseDir } : {})
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [nodes, edges, nextCid, activeCanvasName, settings.maxBodyChars, subCanvases]
+    [nodes, edges, nextCid, activeCanvasName, settings.maxBodyChars, subCanvases, baseDir]
   )
 
   const preview = React.useMemo((): {
@@ -140,7 +150,8 @@ export function CompilePreviewPane({
     const rawDoc = getCurrentRawDoc()
     const options = {
       ...toCompileOptions({ maxBodyChars: settings.maxBodyChars }, activeCanvasName),
-      ...(subCanvases ? { subCanvases } : {})
+      ...(subCanvases ? { subCanvases } : {}),
+      ...(baseDir ? { baseDir } : {})
     }
     if (scope === 'selected') {
       const selectedIds = nodes.filter((n) => n.selected).map((n) => n.id)

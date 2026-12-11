@@ -10,7 +10,9 @@ import {
   type NodeChange,
   type NodeTypes
 } from '@xyflow/react'
+import { Crosshair, Lock, X } from 'lucide-react'
 import { CardNode } from './CardNode'
+import { GroupNode } from './GroupNode'
 import { SemanticEdge } from './SemanticEdge'
 import { EdgeMarkerDefs } from './canvas/CanvasEdgeMarkers'
 import { CanvasAlignmentGuides } from './canvas/CanvasAlignmentGuides'
@@ -35,7 +37,8 @@ import {
 import { useT } from '@/lib/i18n'
 
 const nodeTypes: NodeTypes = {
-  card: CardNode
+  card: CardNode,
+  group: GroupNode
 }
 
 const edgeTypes: EdgeTypes = {
@@ -63,14 +66,21 @@ export function CanvasView({
   const settings = useWorkbenchStore((s) => s.settings)
   const activeCanvasPath = useWorkbenchStore((s) => s.activeCanvasPath)
   const activeCanvasName = useWorkbenchStore((s) => s.activeCanvasName)
+  const activeCanvasReadOnly = useWorkbenchStore((s) => s.activeCanvasReadOnly)
+  const setCanvasReadOnly = useWorkbenchStore((s) => s.setCanvasReadOnly)
   const canvasBreadcrumbs = useWorkbenchStore((s) => s.canvasBreadcrumbs)
   const navigateBreadcrumb = useWorkbenchStore((s) => s.navigateBreadcrumb)
   const focusNodeRequest = useWorkbenchStore((s) => s.focusNodeRequest)
+  const focusNodesRequest = useWorkbenchStore((s) => s.focusNodesRequest)
+  const recentlyMutatedIds = useWorkbenchStore((s) => s.recentlyMutatedIds)
+  const requestFocusNodes = useWorkbenchStore((s) => s.requestFocusNodes)
+  const clearRecentlyMutated = useWorkbenchStore((s) => s.clearRecentlyMutated)
 
   const onNodesChange = useWorkbenchStore((s) => s.onNodesChange)
   const onEdgesChange = useWorkbenchStore((s) => s.onEdgesChange)
   const onConnect = useWorkbenchStore((s) => s.onConnect)
   const addCardAt = useWorkbenchStore((s) => s.addCardAt)
+  const insertLinkedFileCardsAt = useWorkbenchStore((s) => s.insertLinkedFileCardsAt)
   const setActiveEdgeId = useWorkbenchStore((s) => s.setActiveEdgeId)
   const setSubCanvasDialogTarget = useWorkbenchStore((s) => s.setSubCanvasDialogTarget)
 
@@ -286,6 +296,49 @@ export function CanvasView({
     )
   }, [focusNodeRequest, getZoom, setViewport])
 
+  // Fly to a set of nodes (e.g. "Locate" on AI external update banner)
+  React.useEffect(() => {
+    if (!focusNodesRequest || focusNodesRequest.nodeIds.length === 0) return
+    const idSet = new Set(focusNodesRequest.nodeIds)
+    const targets = useWorkbenchStore.getState().nodes.filter((n) => idSet.has(n.id))
+    if (targets.length === 0) return
+    const rect = wrapperRef.current?.getBoundingClientRect()
+    if (rect) {
+      const boxes = targets.map((n) => ({
+        x: n.position.x,
+        y: n.position.y,
+        width: n.measured?.width ?? n.width ?? 260,
+        height: n.measured?.height ?? n.height ?? 120
+      }))
+      const vp = computeVisibleFitViewport(boxes, rect.width, rect.height, {
+        insetLeft: insetsRef.current.insetLeft,
+        insetRight: insetsRef.current.insetRight,
+        padding: 0.28,
+        minZoom: 0.25,
+        maxZoom: 1.05
+      })
+      if (vp) {
+        void setViewport(vp, { duration: 300 })
+        return
+      }
+    }
+    void fitView({
+      nodes: targets.map((n) => ({ id: n.id })),
+      padding: 0.28,
+      maxZoom: 1.05,
+      duration: 300
+    })
+  }, [fitView, focusNodesRequest, setViewport])
+
+  // Auto-fade AI external update highlight after 12 seconds
+  React.useEffect(() => {
+    if (recentlyMutatedIds.length === 0) return
+    const timer = window.setTimeout(() => {
+      clearRecentlyMutated()
+    }, 12000)
+    return () => window.clearTimeout(timer)
+  }, [clearRecentlyMutated, recentlyMutatedIds])
+
   // Fit view inside visible unobscured region when switching canvas files
   React.useEffect(() => {
     if (!activeCanvasPath) return
@@ -343,6 +396,19 @@ export function CanvasView({
   const handleNodeContextMenu = React.useCallback(
     (e: React.MouseEvent, node: WorkbenchNode) => {
       e.preventDefault()
+      const selectedIds = useWorkbenchStore
+        .getState()
+        .nodes.filter((n) => n.selected)
+        .map((n) => n.id)
+      if (selectedIds.length >= 2 && selectedIds.includes(node.id)) {
+        setCtxMenu({
+          type: 'selection',
+          clientX: e.clientX,
+          clientY: e.clientY,
+          nodeIds: selectedIds
+        })
+        return
+      }
       setCtxMenu({
         type: 'node',
         clientX: e.clientX,
@@ -351,6 +417,59 @@ export function CanvasView({
       })
     },
     []
+  )
+
+  const handleSelectionContextMenu = React.useCallback(
+    (e: React.MouseEvent, selectedNodes: WorkbenchNode[]) => {
+      e.preventDefault()
+      const nodeIds = selectedNodes.map((n) => n.id)
+      if (nodeIds.length === 0) return
+      if (nodeIds.length === 1) {
+        setCtxMenu({
+          type: 'node',
+          clientX: e.clientX,
+          clientY: e.clientY,
+          nodeId: nodeIds[0]
+        })
+        return
+      }
+      setCtxMenu({
+        type: 'selection',
+        clientX: e.clientX,
+        clientY: e.clientY,
+        nodeIds
+      })
+    },
+    []
+  )
+
+  const handleCanvasDragOver = React.useCallback((e: React.DragEvent) => {
+    if (e.dataTransfer.types.includes('Files')) {
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'copy'
+    }
+  }, [])
+
+  const handleCanvasDrop = React.useCallback(
+    (e: React.DragEvent) => {
+      const fileList = Array.from(e.dataTransfer.files ?? [])
+      if (fileList.length === 0) return
+      e.preventDefault()
+      const pos = screenToFlowPosition({ x: e.clientX, y: e.clientY })
+      const resolved = fileList
+        .map((file) => {
+          const fullPath =
+            typeof window.workbench.getPathForFile === 'function'
+              ? window.workbench.getPathForFile(file)
+              : ''
+          return fullPath ? { fullPath, name: file.name } : null
+        })
+        .filter((item): item is { fullPath: string; name: string } => Boolean(item))
+      if (resolved.length > 0) {
+        insertLinkedFileCardsAt(pos.x - 130, pos.y - 60, resolved)
+      }
+    },
+    [insertLinkedFileCardsAt, screenToFlowPosition]
   )
 
   const handleEdgeContextMenu = React.useCallback(
@@ -373,6 +492,8 @@ export function CanvasView({
       ref={wrapperRef}
       className="relative h-full w-full bg-[var(--bg-app)]"
       onDoubleClick={handlePaneDoubleClick}
+      onDragOver={handleCanvasDragOver}
+      onDrop={handleCanvasDrop}
     >
       <EdgeMarkerDefs />
 
@@ -392,6 +513,7 @@ export function CanvasView({
         }}
         onPaneContextMenu={handlePaneContextMenu}
         onNodeContextMenu={handleNodeContextMenu}
+        onSelectionContextMenu={handleSelectionContextMenu}
         onEdgeContextMenu={handleEdgeContextMenu}
         connectionMode={ConnectionMode.Loose}
         connectionRadius={44}
@@ -424,28 +546,72 @@ export function CanvasView({
         )}
       </ReactFlow>
 
-      {/* Floating breadcrumb pill for nested .canvas sub-canvas navigation */}
-      {canvasBreadcrumbs.length > 0 && (
+      {/* Floating breadcrumb pill, read-only cue, & AI external update locate pill */}
+      {(canvasBreadcrumbs.length > 0 || activeCanvasReadOnly || recentlyMutatedIds.length > 0) && (
         <div
           style={{ left: insetLeft + 12 }}
-          className="pointer-events-auto absolute top-3 z-15 flex h-8 max-w-[62%] items-center gap-1 overflow-x-auto whitespace-nowrap rounded-full border border-[var(--border-strong)]/85 bg-[var(--bg-card)]/95 px-2.5 text-[11px] text-[var(--text-secondary)] shadow-sm backdrop-blur-xs transition-[left] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          className="pointer-events-auto absolute top-3 z-15 flex max-w-[70%] flex-wrap items-center gap-1.5 transition-[left] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
         >
-          {canvasBreadcrumbs.map((crumb, index) => (
-            <React.Fragment key={`${crumb.path}-${index}`}>
+          {(canvasBreadcrumbs.length > 0 || activeCanvasReadOnly) && (
+            <div className="flex h-8 max-w-full items-center gap-1 overflow-x-auto whitespace-nowrap rounded-full border border-[var(--border-strong)]/85 bg-[var(--bg-card)]/95 px-2.5 text-[11px] text-[var(--text-secondary)] shadow-sm backdrop-blur-xs">
+              {canvasBreadcrumbs.length > 0 && (
+                <>
+                  {canvasBreadcrumbs.map((crumb, index) => (
+                    <React.Fragment key={`${crumb.path}-${index}`}>
+                      <button
+                        type="button"
+                        title={t('canvas.breadcrumbBack', { name: crumb.name })}
+                        onClick={() => void navigateBreadcrumb(index)}
+                        className="max-w-[140px] shrink-0 cursor-pointer truncate rounded-full px-1.5 py-0.5 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                      >
+                        {crumb.name}
+                      </button>
+                      <span className="shrink-0 text-[var(--text-muted)]/70">/</span>
+                    </React.Fragment>
+                  ))}
+                  <span className="max-w-[160px] shrink-0 truncate rounded-full bg-[var(--bg-muted)]/85 px-2 py-0.5 font-medium text-[var(--text-primary)]">
+                    {activeCanvasName || t('canvas.current')}
+                  </span>
+                </>
+              )}
+              {activeCanvasReadOnly && activeCanvasPath && (
+                <button
+                  type="button"
+                  title={t('canvas.readOnlyBadgeTip')}
+                  onClick={() => void setCanvasReadOnly(activeCanvasPath, false)}
+                  className="flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[var(--bg-muted)]/85 px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <Lock className="h-3 w-3 opacity-80" />
+                  <span>{t('canvas.readOnlyBadge')}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {recentlyMutatedIds.length > 0 && (
+            <div className="wb-toast-in flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--accent)]/45 bg-[var(--bg-card)]/95 pl-2.5 pr-1.5 text-[11px] text-[var(--text-primary)] shadow-sm backdrop-blur-xs">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" />
+              <span>{t('canvas.aiUpdateBanner', { count: recentlyMutatedIds.length })}</span>
               <button
                 type="button"
-                title={t('canvas.breadcrumbBack', { name: crumb.name })}
-                onClick={() => void navigateBreadcrumb(index)}
-                className="max-w-[140px] shrink-0 cursor-pointer truncate rounded-full px-1.5 py-0.5 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                onClick={() => {
+                  requestFocusNodes(recentlyMutatedIds)
+                }}
+                className="flex cursor-pointer items-center gap-1 rounded-full bg-[var(--bg-muted)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
               >
-                {crumb.name}
+                <Crosshair className="h-3 w-3" />
+                <span>{t('canvas.aiUpdateLocate')}</span>
               </button>
-              <span className="shrink-0 text-[var(--text-muted)]/70">/</span>
-            </React.Fragment>
-          ))}
-          <span className="max-w-[160px] shrink-0 truncate rounded-full bg-[var(--bg-muted)]/85 px-2 py-0.5 font-medium text-[var(--text-primary)]">
-            {activeCanvasName || t('canvas.current')}
-          </span>
+              <button
+                type="button"
+                title={t('canvas.aiUpdateDismiss')}
+                onClick={clearRecentlyMutated}
+                className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
         </div>
       )}
 

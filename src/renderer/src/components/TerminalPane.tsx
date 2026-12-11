@@ -6,25 +6,34 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import {
+  ChevronDown,
+  ChevronUp,
   ClipboardPaste,
   Copy,
   Eraser,
   Eye,
-  Keyboard,
   Minus,
   Plus,
   RotateCw,
-  Send
+  Search,
+  Send,
+  X
 } from 'lucide-react'
 import { getTerminalColorScheme } from '@shared/terminalThemes'
 import { useWorkbenchStore } from '@/store/workbenchStore'
-import { useTerminalDraftStore } from '@/store/terminalDraftStore'
-import { TerminalComposer } from '@/components/TerminalComposer'
 import {
   classifyGlobalTerminalKey,
   isInsideTerminalInput,
   isNonTerminalEditable
 } from '@/lib/terminalFocus'
+import { createTerminalImeGuard } from '@/lib/terminalImeGuard'
+import {
+  extractTerminalBufferLines,
+  findTerminalMatches,
+  stepSearchMatchIndex,
+  type TerminalSearchMatch
+} from '@/lib/terminalSearch'
+import { createFirstCommandTracker } from '@/lib/terminalTabTitle'
 import { useT } from '@/lib/i18n'
 
 export interface TerminalPaneHandle {
@@ -43,11 +52,19 @@ interface TerminalPaneProps {
   onQuickFeed: () => Promise<void>
   onOpenCompilePreview: () => void
   onShellChange?: (shellName: string) => void
+  onFirstCommand?: (commandTitle: string) => void
+}
+
+function formatShellDisplayName(rawExe: string): string {
+  const lower = rawExe.toLowerCase()
+  if (lower === 'powershell' || lower === 'pwsh') return 'PowerShell'
+  if (lower === 'cmd') return 'CMD'
+  return rawExe
 }
 
 export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPaneProps>(
   function TerminalPane(
-    { tabId, visible = true, onQuickFeed, onOpenCompilePreview, onShellChange },
+    { visible = true, onQuickFeed, onOpenCompilePreview, onShellChange, onFirstCommand },
     ref
   ) {
     const { t } = useT()
@@ -70,9 +87,101 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
     const shellRef = React.useRef<string>('')
     const spawnSeqRef = React.useRef<number>(0)
     const mountedRef = React.useRef<boolean>(true)
-    const submitTimersRef = React.useRef<Set<ReturnType<typeof setTimeout>>>(new Set())
     const onShellChangeRef = React.useRef(onShellChange)
     onShellChangeRef.current = onShellChange
+    const onFirstCommandRef = React.useRef(onFirstCommand)
+    onFirstCommandRef.current = onFirstCommand
+    const firstCmdTrackerRef = React.useRef(createFirstCommandTracker())
+    const imeGuardRef = React.useRef(createTerminalImeGuard())
+    const searchInputRef = React.useRef<HTMLInputElement>(null)
+    const [searchOpen, setSearchOpen] = React.useState(false)
+    const [searchQuery, setSearchQuery] = React.useState('')
+    const [searchMatches, setSearchMatches] = React.useState<TerminalSearchMatch[]>([])
+    const [searchMatchIdx, setSearchMatchIdx] = React.useState(-1)
+
+    const highlightSearchMatch = React.useCallback((match: TerminalSearchMatch | undefined) => {
+      const term = termRef.current
+      if (!term) return
+      if (!match) {
+        term.clearSelection()
+        return
+      }
+      term.scrollToLine(Math.max(0, match.row - 4))
+      term.select(match.col, match.row, match.length)
+    }, [])
+
+    const runTerminalSearch = React.useCallback(
+      (query: string, jumpDirection: 'next' | 'prev' = 'next', reuseCurrent = false) => {
+        const term = termRef.current
+        const q = query.trim()
+        if (!term || !q) {
+          setSearchMatches([])
+          setSearchMatchIdx(-1)
+          term?.clearSelection()
+          return
+        }
+        const lines = extractTerminalBufferLines(term.buffer.active)
+        const matches = findTerminalMatches(lines, q)
+        setSearchMatches(matches)
+        if (matches.length === 0) {
+          setSearchMatchIdx(-1)
+          term.clearSelection()
+          return
+        }
+        const nextIdx = reuseCurrent
+          ? stepSearchMatchIndex(searchMatchIdx, matches.length, jumpDirection)
+          : matches.length - 1
+        setSearchMatchIdx(nextIdx)
+        highlightSearchMatch(matches[nextIdx])
+      },
+      [highlightSearchMatch, searchMatchIdx]
+    )
+
+    const openSearch = React.useCallback(() => {
+      setSearchOpen(true)
+      const selected = termRef.current?.getSelection()?.trim()
+      if (selected && !selected.includes('\n') && selected.length <= 80) {
+        setSearchQuery(selected)
+      }
+      requestAnimationFrame(() => {
+        searchInputRef.current?.focus()
+        searchInputRef.current?.select()
+      })
+    }, [])
+
+    const closeSearch = React.useCallback(() => {
+      setSearchOpen(false)
+      setSearchMatches([])
+      setSearchMatchIdx(-1)
+      termRef.current?.clearSelection()
+      termRef.current?.focus()
+    }, [])
+
+    const openSearchRef = React.useRef(openSearch)
+    openSearchRef.current = openSearch
+
+    React.useEffect(() => {
+      if (!searchOpen) return
+      const term = termRef.current
+      const q = searchQuery.trim()
+      if (!term || !q) {
+        setSearchMatches([])
+        setSearchMatchIdx(-1)
+        term?.clearSelection()
+        return
+      }
+      const lines = extractTerminalBufferLines(term.buffer.active)
+      const matches = findTerminalMatches(lines, q)
+      setSearchMatches(matches)
+      if (matches.length === 0) {
+        setSearchMatchIdx(-1)
+        term.clearSelection()
+        return
+      }
+      const idx = matches.length - 1
+      setSearchMatchIdx(idx)
+      highlightSearchMatch(matches[idx])
+    }, [highlightSearchMatch, searchOpen, searchQuery])
 
     const safeFit = React.useCallback(() => {
       const host = containerRef.current
@@ -116,11 +225,13 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
           sessionIdRef.current = res.sessionId
           cwdRef.current = cwd
           shellRef.current = requestedShell
+          firstCmdTrackerRef.current.reset()
+          imeGuardRef.current.reset()
           const exe = (res.shell.split(/[\\/]/).pop() ?? t('terminal.defaultName')).replace(
             /\.exe$/i,
             ''
           )
-          onShellChangeRef.current?.(exe)
+          onShellChangeRef.current?.(formatShellDisplayName(exe))
           term.focus()
         } catch (err) {
           if (mySeq !== spawnSeqRef.current || !mountedRef.current) return
@@ -159,48 +270,6 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
       }
     }, [])
 
-    /** Insert composer text into the terminal input line without submitting. */
-    const stageText = React.useCallback(
-      (text: string): boolean => {
-        if (!text.trim()) return false
-        const term = termRef.current
-        if (!term) return false
-        if (!sessionIdRef.current) {
-          showToast(t('terminal.notStarted'))
-          return false
-        }
-        // `paste()` uses bracketed paste when the TUI enables it, so multi-line
-        // text lands intact instead of triggering accidental submits.
-        term.paste(text)
-        return true
-      },
-      [showToast, t]
-    )
-
-    /** Insert composer text and submit with a delayed `\r` for TUI agents. */
-    const sendComposedText = React.useCallback(
-      (text: string): boolean => {
-        if (!text.trim()) return false
-        const term = termRef.current
-        if (!term) return false
-        if (!sessionIdRef.current) {
-          showToast(t('terminal.notStarted'))
-          return false
-        }
-        term.paste(text)
-        // Track every pending submit timer so overlapping sends never cancel
-        // an earlier `\r`, and unmount clears all of them.
-        const timer = setTimeout(() => {
-          submitTimersRef.current.delete(timer)
-          const liveSid = sessionIdRef.current
-          if (liveSid) void window.workbench.ptyWrite(liveSid, '\r')
-        }, 100)
-        submitTimersRef.current.add(timer)
-        return true
-      },
-      [showToast, t]
-    )
-
     const adjustFontSize = React.useCallback(
       (delta: number) => {
         const cur = useWorkbenchStore.getState().settings.terminalFontSize
@@ -211,29 +280,22 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
     )
 
     const focusPreferredInput = React.useCallback(
-      (opts?: { allowWhenCanvasSelected?: boolean }): 'composer' | 'xterm' | null => {
+      (opts?: { allowWhenCanvasSelected?: boolean }): boolean => {
         const s = useWorkbenchStore.getState()
-        if (s.settingsOpen || s.commandPaletteOpen || s.subCanvasDialogTarget) return null
-        if (document.querySelector('[role="dialog"], [role="menu"]')) return null
+        if (s.settingsOpen || s.commandPaletteOpen || s.subCanvasDialogTarget) return false
+        if (document.querySelector('[role="dialog"], [role="menu"]')) return false
         const active = document.activeElement as HTMLElement | null
-        if (isNonTerminalEditable(active)) return null
+        if (isNonTerminalEditable(active)) return false
         if (!opts?.allowWhenCanvasSelected) {
           const hasSelection =
             s.nodes.some((n) => n.selected) || s.edges.some((ed) => ed.selected)
-          if (hasSelection) return null
-        }
-        const composerTextarea = sectionRef.current?.querySelector<HTMLTextAreaElement>(
-          'textarea:not(.xterm-helper-textarea)'
-        )
-        if (composerTextarea && composerTextarea.offsetParent !== null) {
-          composerTextarea.focus()
-          return 'composer'
+          if (hasSelection) return false
         }
         if (termRef.current) {
           termRef.current.focus()
-          return 'xterm'
+          return true
         }
-        return null
+        return false
       },
       []
     )
@@ -340,7 +402,75 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
         }
       }
 
+      // Direct xterm.js IME composition hooks (xterm#6398 / PR #6349 / #6012):
+      // track composition lifecycle and clear residual helper-textarea text
+      // after xterm's setTimeout(0) finalizer finishes so voice IMEs never
+      // corrupt or re-send leftover commits.
+      const helperTextarea = term.textarea
+      let clearTextareaTimer: ReturnType<typeof setTimeout> | null = null
+      const onTextareaCompStart = (): void => {
+        if (clearTextareaTimer) {
+          clearTimeout(clearTextareaTimer)
+          clearTextareaTimer = null
+        }
+        imeGuardRef.current.onCompositionStart()
+      }
+      const onTextareaCompEnd = (): void => {
+        imeGuardRef.current.onCompositionEnd()
+        if (clearTextareaTimer) clearTimeout(clearTextareaTimer)
+        clearTextareaTimer = setTimeout(() => {
+          clearTextareaTimer = null
+          if (
+            helperTextarea &&
+            !imeGuardRef.current.isComposing() &&
+            !term.options.screenReaderMode &&
+            helperTextarea.value.length > 0
+          ) {
+            helperTextarea.value = ''
+          }
+        }, 25)
+      }
+      helperTextarea?.addEventListener('compositionstart', onTextareaCompStart)
+      helperTextarea?.addEventListener('compositionend', onTextareaCompEnd)
+
       term.attachCustomKeyEventHandler((ev) => {
+        // Block Windows TSF / voice IME sentinel keydowns during active
+        // composition BEFORE xterm's CompositionHelper.keydown() can flush
+        // unfinished text prematurely (preventing double sentence output).
+        if (imeGuardRef.current.shouldBlockKeydown(ev)) {
+          return false
+        }
+        if (
+          ev.type === 'keydown' &&
+          (ev.ctrlKey || ev.metaKey) &&
+          !ev.altKey &&
+          !ev.shiftKey &&
+          ev.key.toLowerCase() === 'f'
+        ) {
+          ev.preventDefault()
+          openSearchRef.current()
+          return false
+        }
+        const isShiftEnter =
+          ev.key === 'Enter' &&
+          ev.shiftKey &&
+          !ev.ctrlKey &&
+          !ev.altKey &&
+          !ev.metaKey &&
+          !ev.isComposing
+        if (isShiftEnter) {
+          if (ev.type === 'keydown') {
+            ev.preventDefault()
+            const sid = sessionIdRef.current
+            if (sid) {
+              // Meta+Enter (\x1b\r) is the industry-standard newline sequence for
+              // Claude Code / Codex / Gemini CLI / readline without submitting.
+              firstCmdTrackerRef.current.feedInput('\x1b\r')
+              void window.workbench.ptyWrite(sid, '\x1b\r')
+            }
+          }
+          return false
+        }
         if (ev.type !== 'keydown') return true
         const mod = ev.ctrlKey || ev.metaKey
         if (mod && ev.key.toLowerCase() === 'c') {
@@ -375,7 +505,16 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
       fitRef.current = fitAddon
 
       const dataDisp = term.onData((data) => {
+        if (imeGuardRef.current.shouldDropDuplicateData(data)) {
+          return
+        }
         const sid = sessionIdRef.current
+        if (!firstCmdTrackerRef.current.isCaptured()) {
+          const captured = firstCmdTrackerRef.current.feedInput(data)
+          if (captured) {
+            onFirstCommandRef.current?.(captured)
+          }
+        }
         if (sid) void window.workbench.ptyWrite(sid, data)
       })
 
@@ -411,8 +550,9 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
       return () => {
         mountedRef.current = false
         spawnSeqRef.current += 1
-        for (const timer of submitTimersRef.current) clearTimeout(timer)
-        submitTimersRef.current.clear()
+        if (clearTextareaTimer) clearTimeout(clearTextareaTimer)
+        helperTextarea?.removeEventListener('compositionstart', onTextareaCompStart)
+        helperTextarea?.removeEventListener('compositionend', onTextareaCompEnd)
         if (resizeTimer) clearTimeout(resizeTimer)
         observer.disconnect()
         offData()
@@ -502,25 +642,10 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
         const action = classifyGlobalTerminalKey(e, hasCanvasSelection)
         if (action.kind === 'ignore') return
 
-        const focusedTarget = focusPreferredInput({ allowWhenCanvasSelected: true })
-        if (!focusedTarget) return
+        const focused = focusPreferredInput({ allowWhenCanvasSelected: true })
+        if (!focused) return
 
         if (action.kind === 'focus-only') {
-          return
-        }
-
-        if (focusedTarget === 'composer') {
-          if (action.kind === 'text') {
-            e.preventDefault()
-            const prev = useTerminalDraftStore.getState().drafts[tabId] ?? ''
-            useTerminalDraftStore.getState().setDraft(tabId, prev + action.text)
-          } else if (action.kind === 'pty-sequence' && action.composerEditable === 'backspace') {
-            e.preventDefault()
-            const prev = useTerminalDraftStore.getState().drafts[tabId] ?? ''
-            if (prev.length > 0) {
-              useTerminalDraftStore.getState().setDraft(tabId, prev.slice(0, -1))
-            }
-          }
           return
         }
 
@@ -528,9 +653,17 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
         if (!sid) return
         if (action.kind === 'text') {
           e.preventDefault()
+          if (!firstCmdTrackerRef.current.isCaptured()) {
+            const captured = firstCmdTrackerRef.current.feedInput(action.text)
+            if (captured) onFirstCommandRef.current?.(captured)
+          }
           void window.workbench.ptyWrite(sid, action.text)
         } else if (action.kind === 'pty-sequence') {
           e.preventDefault()
+          if (!firstCmdTrackerRef.current.isCaptured()) {
+            const captured = firstCmdTrackerRef.current.feedInput(action.seq)
+            if (captured) onFirstCommandRef.current?.(captured)
+          }
           void window.workbench.ptyWrite(sid, action.seq)
         }
       }
@@ -547,7 +680,7 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
         window.removeEventListener('pointerup', onPointerUp)
         window.removeEventListener('keydown', onGlobalKeyDown, true)
       }
-    }, [visible, tabId, focusPreferredInput])
+    }, [visible, focusPreferredInput])
 
     // Live-sync color scheme & typography settings without restarting shell
     React.useEffect(() => {
@@ -648,6 +781,64 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
               onMouseDown={() => termRef.current?.focus()}
             />
           </ContextMenu.Trigger>
+          {searchOpen && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="wb-popover-in absolute top-2 right-3.5 z-20 flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)]/96 px-2 py-1 text-xs text-[var(--text-primary)] shadow-lg backdrop-blur-xs"
+            >
+              <Search className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                placeholder={t('terminal.search.placeholder')}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    closeSearch()
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault()
+                    runTerminalSearch(searchQuery, e.shiftKey ? 'prev' : 'next', true)
+                  }
+                }}
+                className="w-40 bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+              />
+              <span className="min-w-[38px] text-right font-mono text-[10.5px] text-[var(--text-muted)]">
+                {searchMatches.length > 0 && searchMatchIdx >= 0
+                  ? `${searchMatchIdx + 1}/${searchMatches.length}`
+                  : searchQuery.trim()
+                    ? t('terminal.search.noMatches')
+                    : ''}
+              </span>
+              <button
+                type="button"
+                title={t('terminal.search.prev')}
+                disabled={searchMatches.length === 0}
+                onClick={() => runTerminalSearch(searchQuery, 'prev', true)}
+                className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+              >
+                <ChevronUp className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                title={t('terminal.search.next')}
+                disabled={searchMatches.length === 0}
+                onClick={() => runTerminalSearch(searchQuery, 'next', true)}
+                className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+              >
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                title={t('terminal.search.close')}
+                onClick={closeSearch}
+                className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
           <ContextMenu.Portal>
             <ContextMenu.Content className="z-50 w-max min-w-[184px] rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 text-xs text-[var(--text-primary)] shadow-lg">
               <ContextMenu.Item
@@ -666,6 +857,16 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
               >
                 <Eye className="h-3.5 w-3.5 shrink-0 opacity-75" />
                 <span>{t('terminal.menu.previewCompile')}</span>
+              </ContextMenu.Item>
+              <ContextMenu.Item
+                onSelect={() => openSearch()}
+                className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
+              >
+                <Search className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                <span>{t('terminal.search.placeholder').replace(/\.\.\.$/, '')}</span>
+                <span className="ml-auto shrink-0 pl-3 font-mono text-[10px] text-[var(--text-muted)]">
+                  Ctrl+F
+                </span>
               </ContextMenu.Item>
               <ContextMenu.Separator className="my-1 h-px bg-[var(--border-subtle)]" />
               <ContextMenu.Item
@@ -724,33 +925,9 @@ export const TerminalPane = React.forwardRef<TerminalPaneHandle, TerminalPanePro
                 <RotateCw className="h-3.5 w-3.5 shrink-0 opacity-70" />
                 <span>{t('terminal.menu.restart')}</span>
               </ContextMenu.Item>
-              <ContextMenu.Separator className="my-1 h-px bg-[var(--border-subtle)]" />
-              <ContextMenu.Item
-                onSelect={() =>
-                  updateSettings({
-                    terminalComposerEnabled: !settings.terminalComposerEnabled
-                  })
-                }
-                className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
-              >
-                <Keyboard className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                <span>
-                  {settings.terminalComposerEnabled
-                    ? t('terminal.menu.hideComposer')
-                    : t('terminal.menu.showComposer')}
-                </span>
-              </ContextMenu.Item>
             </ContextMenu.Content>
           </ContextMenu.Portal>
         </ContextMenu.Root>
-        {settings.terminalComposerEnabled && (
-          <TerminalComposer
-            tabId={tabId}
-            boundsRef={sectionRef}
-            onStage={stageText}
-            onSend={sendComposedText}
-          />
-        )}
       </section>
     )
   }

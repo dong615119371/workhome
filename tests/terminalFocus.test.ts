@@ -21,7 +21,7 @@ describe('terminalFocus helpers', () => {
     expect(isNonTerminalEditable(null)).toBe(false)
   })
 
-  it('recognizes elements already inside terminal or composer', () => {
+  it('recognizes elements already inside terminal', () => {
     expect(
       isInsideTerminalInput({
         tagName: 'TEXTAREA',
@@ -30,8 +30,8 @@ describe('terminalFocus helpers', () => {
     ).toBe(true)
     expect(
       isInsideTerminalInput({
-        tagName: 'TEXTAREA',
-        closest: (s) => (s === '.wb-terminal-composer' ? {} : null)
+        tagName: 'DIV',
+        closest: (s) => (s === '.wb-xterm-host' ? {} : null)
       })
     ).toBe(true)
     expect(
@@ -78,13 +78,13 @@ describe('terminalFocus helpers', () => {
         { key: 'Backspace', ctrlKey: false, metaKey: false, altKey: false },
         false
       )
-    ).toEqual({ kind: 'pty-sequence', seq: '\x7f', composerEditable: 'backspace' })
+    ).toEqual({ kind: 'pty-sequence', seq: '\x7f' })
 
     expect(
       classifyGlobalTerminalKey(
         { key: 'Enter', ctrlKey: false, metaKey: false, altKey: false },
         false
       )
-    ).toEqual({ kind: 'pty-sequence', seq: '\r', composerEditable: 'enter' })
+    ).toEqual({ kind: 'pty-sequence', seq: '\r' })
   })
 })

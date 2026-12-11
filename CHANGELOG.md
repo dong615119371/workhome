@@ -2,6 +2,23 @@
 
 All notable changes to **Workhome（工作屋）** are documented in this file.
 
+## [0.4.6] - 2026-12-11
+
+### Highlights
+- **Direct Terminal Input (Floating Composer Removed) & 3-Layer IME Fix**:
+  - Permanently removed `TerminalComposer` and `terminalDraftStore` so all typing goes straight into xterm.js without dual input surfaces.
+  - Added 3-layer Windows TSF / voice IME double-input protection (`src/renderer/src/lib/terminalImeGuard.ts`), `Shift+Enter` newline (`\x1b\r`), zero-dependency `Ctrl+F` in-terminal buffer search (`terminalSearch.ts`), smart tab auto-naming (duplicate indexing + first command capture), `120px` tab width cap, and horizontal tab-bar scrolling.
+- **Canvas Consolidation (`.workbench/canvases/`) & Sidebar Folder Tree**:
+  - Consolidated `.canvas` files into `.workbench/canvases/` with collision-safe automatic migration of legacy workspace-root canvases (keeping `.workbench/.gitignore` cleanly ignored).
+  - Upgraded the left sidebar into a collapsible parent/sub-canvas folder tree with right-click **New sub-canvas** inline creation, **Mark read-only**, and a **Recent workspaces** quick switcher (main-process authorized).
+- **Explicit Permission Boundaries (`aiEditable`, `locked`, `readOnly`)**:
+  - Cards and multi-selections support **Allow AI editing** (`aiEditable`, compiled as `[editable]`) and **Lock card** (`locked`, blocking drag/resize/delete/edits).
+  - Added `workhome card edit <cid>` strictly gated to `aiEditable && !locked` cards, `workhome helper` alias for `workhome guide`, and non-inheriting `readOnly` canvas / `subCanvasReadOnly` portal protections (exit code `2` on unauthorized writes).
+- **Canvas Ergonomics, Visual Groups, Screenshot Paste & Cross-Canvas Jump**:
+  - Added JSON Canvas `type: 'group'` visual frames (drag moves enclosed cards/inner groups together; compiler groups cards spatially without emitting blank cards).
+  - Added multi-card + internal-edge clipboard, selection context menu, **Extract selection to sub-canvas** with external edge rewiring, selection **Align / Distribute / Auto tidy**, external document & image link cards (with inline thumbnails & absolute-path compilation), and direct `Ctrl+V` clipboard screenshot paste into `.workbench/assets/`.
+  - Added external CLI update highlighting (`wb-card-ai-fresh`) with a floating **Locate** pill, `Ctrl+K` cross-workspace card search & jump, card click/resize hit-testing fixes, `React.lazy` code-splitting for heavy secondary panes, updated `AGENTS.md`, and refreshed bilingual `README.md` / `README.en.md`.
+
 ## [0.4.5] - 2026-12-10
 
 ### Fixes

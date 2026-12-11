@@ -121,15 +121,6 @@ function loadSettings(): WorkbenchSettings {
         typeof parsed.terminalShell === 'string'
           ? parsed.terminalShell
           : DEFAULT_WORKBENCH_SETTINGS.terminalShell,
-      terminalComposerEnabled:
-        typeof parsed.terminalComposerEnabled === 'boolean'
-          ? parsed.terminalComposerEnabled
-          : DEFAULT_WORKBENCH_SETTINGS.terminalComposerEnabled,
-      terminalComposerSendKey: oneOf(
-        parsed.terminalComposerSendKey,
-        ['ctrl-enter', 'enter'] as const,
-        DEFAULT_WORKBENCH_SETTINGS.terminalComposerSendKey
-      ),
       feedScopeMode: oneOf(
         parsed.feedScopeMode,
         ['full', 'diff', 'selected'] as const,

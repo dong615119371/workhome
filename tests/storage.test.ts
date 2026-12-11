@@ -14,7 +14,6 @@ import {
   writeSessionJson,
   type StorageLike
 } from '../src/renderer/src/lib/storage'
-import type { TerminalComposerLayout } from '../src/renderer/src/store/terminalDraftStore'
 
 interface FakeStorage extends StorageLike {
   readonly entries: Map<string, string>
@@ -62,7 +61,8 @@ describe('STORAGE_KEYS registry', () => {
       rightDockOpen: 'wb-rightdock-open',
       rightDockMaximized: 'wb-rightdock-max',
       sidebarWidth: 'wb-sidebar-width-px',
-      rightDockWidth: 'wb-terminal-width-px'
+      rightDockWidth: 'wb-terminal-width-px',
+      recentWorkspaces: 'wb-recent-workspaces-v1'
     })
     expect(STORAGE_KEYS.session).toEqual({
       terminalDrafts: 'wb-terminal-drafts-v1',
@@ -190,190 +190,5 @@ describe('session storage helpers (tier 3)', () => {
     expect(readSessionJson(STORAGE_KEYS.session.terminalDrafts)).toEqual({ 'tab-1': 'draft' })
     expect(removeSessionKey(STORAGE_KEYS.session.terminalDrafts)).toBe(true)
     expect(ambient.entries.size).toBe(0)
-  })
-})
-
-describe('terminal composer layouts (per-tab isolation)', () => {
-  let session: FakeStorage
-
-  beforeEach(() => {
-    session = createFakeStorage()
-    vi.stubGlobal('sessionStorage', session)
-    vi.resetModules()
-  })
-
-  async function loadStore() {
-    const mod = await import('../src/renderer/src/store/terminalDraftStore')
-    return mod
-  }
-
-  it('keeps tab A geometry completely independent from tab B', async () => {
-    const { useTerminalDraftStore, DEFAULT_COMPOSER_LAYOUT } = await loadStore()
-    const store = useTerminalDraftStore.getState()
-
-    store.setLayout('tab-a', { orbRight: 300, orbBottom: 120 })
-    store.setLayout('tab-b', { expanded: true, barWidth: 480 })
-    store.setLayout('tab-a', { barWidth: 200, barLeft: 40, expanded: true })
-
-    const layouts = useTerminalDraftStore.getState().layouts
-    expect(layouts['tab-a']).toEqual<TerminalComposerLayout>({
-      ...DEFAULT_COMPOSER_LAYOUT,
-      orbRight: 300,
-      orbBottom: 120,
-      expanded: true,
-      barWidth: 200,
-      barLeft: 40
-    })
-    expect(layouts['tab-b']).toEqual<TerminalComposerLayout>({
-      ...DEFAULT_COMPOSER_LAYOUT,
-      expanded: true,
-      barWidth: 480
-    })
-  })
-
-  it('treats an untouched tab as defaults and does not store it', async () => {
-    const { useTerminalDraftStore, DEFAULT_COMPOSER_LAYOUT } = await loadStore()
-    useTerminalDraftStore.getState().setLayout('tab-a', { orbRight: 44 })
-
-    const layouts = useTerminalDraftStore.getState().layouts
-    expect(layouts['tab-b']).toBeUndefined()
-    expect(layouts['tab-a']).not.toEqual(DEFAULT_COMPOSER_LAYOUT)
-    expect(layouts['tab-a'].orbBottom).toBe(DEFAULT_COMPOSER_LAYOUT.orbBottom)
-  })
-
-  it('persists layouts into sessionStorage under the canonical key', async () => {
-    const { useTerminalDraftStore } = await loadStore()
-    useTerminalDraftStore.getState().setLayout('tab-a', { barWidth: 320 })
-
-    const raw = session.getItem(STORAGE_KEYS.session.terminalComposerLayouts)
-    expect(raw).toBeTruthy()
-    expect(JSON.parse(raw as string)['tab-a'].barWidth).toBe(320)
-  })
-
-  it('falls back to defaults for a tab with a tab A style layout that was never set', async () => {
-    const { useTerminalDraftStore } = await loadStore()
-    useTerminalDraftStore.getState().setLayout('tab-b', { barLeft: 88 })
-
-    expect(useTerminalDraftStore.getState().layouts['tab-a']).toBeUndefined()
-    expect(useTerminalDraftStore.getState().layouts['tab-b'].barLeft).toBe(88)
-  })
-
-  it('sanitises corrupt persisted layouts instead of breaking the UI', async () => {
-    session.setItem(
-      STORAGE_KEYS.session.terminalComposerLayouts,
-      JSON.stringify({
-        'tab-a': { expanded: true, orbRight: 'nope', barWidth: 240, barLeft: null },
-        'tab-b': 'garbage',
-        'tab-c': null,
-        'tab-d': { orbBottom: Number.NaN }
-      })
-    )
-    const { useTerminalDraftStore, DEFAULT_COMPOSER_LAYOUT } = await loadStore()
-    const layouts = useTerminalDraftStore.getState().layouts
-
-    expect(layouts['tab-a']).toEqual<TerminalComposerLayout>({
-      ...DEFAULT_COMPOSER_LAYOUT,
-      expanded: true,
-      barWidth: 240,
-      barLeft: null
-    })
-    expect(layouts['tab-b']).toBeUndefined()
-    expect(layouts['tab-c']).toBeUndefined()
-    expect(layouts['tab-d']).toEqual(DEFAULT_COMPOSER_LAYOUT)
-  })
-
-  it('survives entirely unreadable persisted JSON', async () => {
-    session.setItem(STORAGE_KEYS.session.terminalComposerLayouts, '{totally broken')
-    session.setItem(STORAGE_KEYS.session.terminalDrafts, '[1,2,3]')
-    const { useTerminalDraftStore } = await loadStore()
-
-    expect(useTerminalDraftStore.getState().layouts).toEqual({})
-    expect(useTerminalDraftStore.getState().drafts).toEqual({})
-  })
-})
-
-describe('terminalDraftStore tab teardown', () => {
-  let session: FakeStorage
-
-  beforeEach(() => {
-    session = createFakeStorage()
-    vi.stubGlobal('sessionStorage', session)
-    vi.resetModules()
-  })
-
-  async function loadStore() {
-    return await import('../src/renderer/src/store/terminalDraftStore')
-  }
-
-  function seedTwoTabs(
-    store: ReturnType<(typeof import('../src/renderer/src/store/terminalDraftStore'))['useTerminalDraftStore']['getState']>
-  ): void {
-    store.setDraft('tab-a', 'draft a')
-    store.setDraft('tab-b', 'draft b')
-    store.pushHistory('tab-a', 'sent a')
-    store.pushHistory('tab-b', 'sent b')
-    store.setLayout('tab-a', { orbRight: 220, barWidth: 200 })
-    store.setLayout('tab-b', { expanded: true, barLeft: 30 })
-  }
-
-  it('removeTab drops the draft, history and layout of that tab only', async () => {
-    const { useTerminalDraftStore } = await loadStore()
-    seedTwoTabs(useTerminalDraftStore.getState())
-    useTerminalDraftStore.getState().removeTab('tab-a')
-
-    const state = useTerminalDraftStore.getState()
-    expect(state.drafts['tab-a']).toBeUndefined()
-    expect(state.history['tab-a']).toBeUndefined()
-    expect(state.layouts['tab-a']).toBeUndefined()
-
-    expect(state.drafts['tab-b']).toBe('draft b')
-    expect(state.history['tab-b']).toEqual(['sent b'])
-    expect(state.layouts['tab-b']).toEqual<TerminalComposerLayout>({
-      expanded: true,
-      orbRight: 16,
-      orbBottom: 16,
-      barBottom: 16,
-      barWidth: null,
-      barLeft: 30
-    })
-
-    // sessionStorage mirror is clean too: only tab B survives.
-    const persistedLayouts = JSON.parse(
-      session.getItem(STORAGE_KEYS.session.terminalComposerLayouts) as string
-    )
-    expect(Object.keys(persistedLayouts)).toEqual(['tab-b'])
-    const persistedDrafts = JSON.parse(
-      session.getItem(STORAGE_KEYS.session.terminalDrafts) as string
-    )
-    expect(Object.keys(persistedDrafts)).toEqual(['tab-b'])
-  })
-
-  it('reconcileTabs drops stale layouts while preserving live tabs', async () => {
-    const { useTerminalDraftStore } = await loadStore()
-    seedTwoTabs(useTerminalDraftStore.getState())
-
-    useTerminalDraftStore.getState().reconcileTabs(['tab-b'])
-
-    const state = useTerminalDraftStore.getState()
-    expect(state.layouts['tab-a']).toBeUndefined()
-    expect(state.drafts['tab-a']).toBeUndefined()
-    expect(state.history['tab-a']).toBeUndefined()
-    expect(state.layouts['tab-b']?.barLeft).toBe(30)
-
-    const persistedLayouts = JSON.parse(
-      session.getItem(STORAGE_KEYS.session.terminalComposerLayouts) as string
-    )
-    expect(Object.keys(persistedLayouts)).toEqual(['tab-b'])
-  })
-
-  it('reconcileTabs with no live tabs clears the layout key entirely', async () => {
-    const { useTerminalDraftStore } = await loadStore()
-    seedTwoTabs(useTerminalDraftStore.getState())
-
-    useTerminalDraftStore.getState().reconcileTabs([])
-
-    expect(useTerminalDraftStore.getState().layouts).toEqual({})
-    expect(session.getItem(STORAGE_KEYS.session.terminalComposerLayouts)).toBeNull()
-    expect(session.getItem(STORAGE_KEYS.session.terminalDrafts)).toBeNull()
   })
 })

@@ -448,7 +448,6 @@ async function main() {
       win,
       `(() => {
         try { sessionStorage.clear(); } catch {}
-        try { localStorage.removeItem('wb-terminal-composer-pos-v1'); } catch {}
         return document.documentElement.getAttribute('data-theme');
       })()`
     )
@@ -581,7 +580,7 @@ async function main() {
     await sleep(250)
     results.push(await capturePng(win, '05-settings-terminal.png'))
 
-    // 06 — Close settings, focus the terminal dock tab, expand the composer.
+    // 06 — Close settings, focus the terminal dock tab, verify clean direct terminal.
     await driver.pressKey('Escape', 'Escape', 27)
     await waitFor(win, `!Boolean(document.querySelector('[role="dialog"]'))`, 'settings dialog to close', 6_000)
     await sleep(250)
@@ -598,23 +597,19 @@ async function main() {
 
     await waitFor(
       win,
-      `Boolean(document.querySelector('.wb-terminal-composer'))`,
-      'terminal composer orb',
+      `Boolean(document.querySelector('.wb-xterm-host textarea.xterm-helper-textarea'))`,
+      'direct xterm terminal helper textarea',
       6_000
     )
-    const orbRect = await getElementRect(win, '.wb-terminal-composer')
-    if (!orbRect) throw new Error('Terminal composer orb has no layout rect')
-    await driver.moveMouse(orbRect.left + orbRect.width / 2, orbRect.top + orbRect.height / 2)
-    await sleep(40)
-    await driver.pressMouse(orbRect.left + orbRect.width / 2, orbRect.top + orbRect.height / 2)
-    await waitFor(
+    const hasStaleComposer = await evaluate(
       win,
-      `Boolean(document.querySelector('.wb-terminal-composer textarea'))`,
-      'expanded composer capsule',
-      5_000
+      `Boolean(document.querySelector('.wb-terminal-composer'))`
     )
-    await sleep(300)
-    results.push(await capturePng(win, '06-terminal-composer.png'))
+    if (hasStaleComposer) {
+      throw new Error('Floating terminal composer should be removed')
+    }
+    await sleep(200)
+    results.push(await capturePng(win, '06-terminal-direct.png'))
 
     log('capture summary:')
     for (const result of results) {

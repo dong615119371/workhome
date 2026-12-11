@@ -156,27 +156,26 @@
   border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent) !important;
 }
 
-/* Generous resize hit targets with restrained, pixel-aligned visual affordances */
+/* Edges: 12px invisible hit strip centered on the card border via React Flow's
+   built-in translate(-50%); ::after draws a crisp 2px indicator only on hover. */
 .react-flow__resize-control.line {
   border: none !important;
   background: transparent !important;
-  z-index: 10 !important;
+  z-index: 12 !important;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-/* Edges: 10px invisible hit strip centered on the card border via React Flow's
-   built-in translate(-50%); ::after draws a crisp 2px indicator only on hover. */
 .react-flow__resize-control.line.top,
 .react-flow__resize-control.line.bottom {
   width: 100% !important;
-  height: 10px !important;
+  height: 12px !important;
   border: none !important;
 }
 .react-flow__resize-control.line.left,
 .react-flow__resize-control.line.right {
-  width: 10px !important;
+  width: 12px !important;
   height: 100% !important;
   border: none !important;
 }
@@ -203,19 +202,20 @@
   background: color-mix(in srgb, var(--border-focus) 55%, transparent);
 }
 
-/* Corners: 16px transparent hit box centered directly on the exact corner via
+/* Corners: 18px transparent hit box centered directly on the exact corner via
    @xyflow/react's native left: 0/100%, top: 0/100%, translate: -50% -50%.
+   z-index: 20 ensures corner resizing always beats side connection handles on compact cards.
    Do NOT override top/left offsets here — doing so double-shifts every corner. */
 .react-flow__resize-control.handle {
-  width: 16px !important;
-  height: 16px !important;
+  width: 18px !important;
+  height: 18px !important;
   border: none !important;
   border-radius: 4px !important;
   background: transparent !important;
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 14 !important;
+  z-index: 20 !important;
 }
 
 .react-flow__resize-control.handle::after {
@@ -276,10 +276,11 @@
     0 0 32px 5px var(--card-glow-halo) !important;
 }
 
-/* Generous invisible hit area for node connection handles with crisp minimal dot */
+/* Balanced invisible hit area for node connection handles with crisp minimal dot
+   (20px keeps short edges resize-friendly while remaining easy to grab). */
 .wb-handle.react-flow__handle {
-  width: 24px !important;
-  height: 24px !important;
+  width: 20px !important;
+  height: 20px !important;
   background: transparent !important;
   border: none !important;
   border-radius: 9999px !important;
@@ -287,7 +288,7 @@
   align-items: center;
   justify-content: center;
   cursor: crosshair;
-  z-index: 15;
+  z-index: 16;
 }
 
 .wb-handle.react-flow__handle::after {
@@ -528,12 +529,27 @@
   }
 }
 
+@keyframes wb-card-ai-fresh {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+}
+
 .wb-card-enter {
   animation: wb-card-enter 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .wb-card-focus-pulse {
   animation: wb-card-focus-pulse 700ms ease-out;
+}
+
+.wb-card-ai-fresh {
+  border-color: var(--accent) !important;
+  animation: wb-card-ai-fresh 1.6s ease-in-out 4;
 }
 
 .wb-popover-in {
@@ -564,6 +580,7 @@
 @media (prefers-reduced-motion: reduce) {
   .wb-card-enter,
   .wb-card-focus-pulse,
+  .wb-card-ai-fresh,
   .wb-popover-in,
   .wb-overlay-in,
   .wb-dialog-in,

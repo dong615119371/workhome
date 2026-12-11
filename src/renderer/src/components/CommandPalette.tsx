@@ -21,6 +21,7 @@ import {
   Sun,
   Undo2
 } from 'lucide-react'
+import type { WorkspaceCardSearchHit } from '@shared/types'
 import { useWorkbenchStore } from '@/store/workbenchStore'
 import { useT } from '@/lib/i18n'
 
@@ -38,6 +39,8 @@ export function CommandPalette({
   const { t } = useT()
   const open = useWorkbenchStore((s) => s.commandPaletteOpen)
   const setOpen = useWorkbenchStore((s) => s.setCommandPaletteOpen)
+  const workspaceFolder = useWorkbenchStore((s) => s.workspaceFolder)
+  const activeCanvasPath = useWorkbenchStore((s) => s.activeCanvasPath)
   const canvases = useWorkbenchStore((s) => s.canvases)
   const nodes = useWorkbenchStore((s) => s.nodes)
   const theme = useWorkbenchStore((s) => s.theme)
@@ -62,9 +65,51 @@ export function CommandPalette({
   const undo = useWorkbenchStore((s) => s.undo)
   const redo = useWorkbenchStore((s) => s.redo)
 
+  const [query, setQuery] = React.useState('')
+  const [remoteCardHits, setRemoteCardHits] = React.useState<WorkspaceCardSearchHit[]>([])
+
+  React.useEffect(() => {
+    if (!open) {
+      setQuery('')
+      setRemoteCardHits([])
+      return
+    }
+    const q = query.trim()
+    if (!q || !workspaceFolder || typeof window.workbench.searchWorkspaceCards !== 'function') {
+      setRemoteCardHits([])
+      return
+    }
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void window.workbench
+        .searchWorkspaceCards(workspaceFolder, q, 30)
+        .then((hits) => {
+          if (cancelled) return
+          const activeNorm = activeCanvasPath?.replace(/\\/g, '/').toLowerCase() ?? ''
+          setRemoteCardHits(
+            hits.filter((h) => h.canvasPath.replace(/\\/g, '/').toLowerCase() !== activeNorm)
+          )
+        })
+        .catch(() => {
+          if (!cancelled) setRemoteCardHits([])
+        })
+    }, 120)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [activeCanvasPath, open, query, workspaceFolder])
+
   const run = (fn: () => void | Promise<void>): void => {
     setOpen(false)
     void fn()
+  }
+
+  const jumpToRemoteCard = async (hit: WorkspaceCardSearchHit): Promise<void> => {
+    await openCanvas(hit.canvasPath)
+    window.setTimeout(() => {
+      requestFocusNode(hit.nodeId)
+    }, 70)
   }
 
   return (
@@ -76,6 +121,8 @@ export function CommandPalette({
           <Command label={t('cmd.label')}>
             <Command.Input
               autoFocus
+              value={query}
+              onValueChange={setQuery}
               placeholder={t('cmd.placeholder')}
               className="h-11 w-full border-b border-[var(--border-subtle)] bg-transparent px-4 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
             />
@@ -266,10 +313,38 @@ export function CommandPalette({
                       className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-2 text-xs text-[var(--text-primary)] aria-selected:bg-[var(--bg-hover)]"
                     >
                       <span className="shrink-0 font-mono text-[10.5px] text-[var(--text-muted)]">
-                        [{n.data.cid}]
+                        {n.type === 'group' ? `[${t('canvas.group.defaultTitle')}]` : `[${n.data.cid}]`}
                       </span>
                       <span className="truncate">
                         {n.data.title || t('cmd.untitledCard')}
+                      </span>
+                    </Command.Item>
+                  ))}
+                </Command.Group>
+              )}
+
+              {remoteCardHits.length > 0 && (
+                <Command.Group
+                  heading={t('cmd.group.otherCanvasCards')}
+                  className="mt-1 px-1 py-1 text-[10.5px] font-medium text-[var(--text-muted)]"
+                >
+                  {remoteCardHits.map((hit) => (
+                    <Command.Item
+                      key={`${hit.canvasPath}::${hit.nodeId}`}
+                      value={`remote ${query} ${hit.canvasName} ${hit.cid} ${hit.title} ${hit.snippet}`}
+                      onSelect={() => run(() => jumpToRemoteCard(hit))}
+                      className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-2 text-xs text-[var(--text-primary)] aria-selected:bg-[var(--bg-hover)]"
+                    >
+                      <span className="shrink-0 rounded bg-[var(--bg-muted)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
+                        {hit.canvasName}
+                      </span>
+                      {hit.cid && (
+                        <span className="shrink-0 font-mono text-[10.5px] text-[var(--text-muted)]">
+                          [{hit.cid}]
+                        </span>
+                      )}
+                      <span className="truncate">
+                        {hit.title || hit.snippet || t('cmd.untitledCard')}
                       </span>
                     </Command.Item>
                   ))}

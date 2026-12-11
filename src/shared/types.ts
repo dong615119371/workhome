@@ -21,6 +21,12 @@ export interface NodeWbExt {
   tag?: string
   collapsed?: boolean
   colorPreset?: CardColorPreset
+  /** Explicit whitelist: when true, CLI `workhome card edit` may update this card in-place. */
+  aiEditable?: boolean
+  /** Human anti-misclick lock: blocks drag, resize, delete, and accidental edits on the canvas. */
+  locked?: boolean
+  /** Marks a sub-canvas portal link as a read-only reference in compiled output. */
+  subCanvasReadOnly?: boolean
 }
 
 export interface EdgeWbExt {
@@ -33,6 +39,8 @@ export interface DocWbExt {
   version: 1
   nextCid: number
   viewport?: { x: number; y: number; zoom: number }
+  /** When true, CLI rejects all write operations (propose/add/edit) on this canvas. */
+  readOnly?: boolean
 }
 
 export type CanvasSide = 'top' | 'right' | 'bottom' | 'left'
@@ -77,6 +85,16 @@ export interface CanvasFileSummary {
   fullPath: string
   updatedAt: number
   nodeCount: number
+  /** Workspace-relative `.canvas` file refs directly linked from this canvas. */
+  linkedCanvasFiles?: string[]
+  /** True when the canvas document has `'x-wb'.readOnly === true` (CLI write-protected). */
+  readOnly?: boolean
+}
+
+export interface ExternalFilePickResult {
+  fullPath: string
+  name: string
+  isImage: boolean
 }
 
 export interface WorkspaceInfo {
@@ -253,8 +271,6 @@ export type GridSnapMode = 'off' | 'drop' | 'live'
 
 export type UiLocale = 'auto' | 'zh-CN' | 'en'
 
-export type TerminalComposerSendKey = 'ctrl-enter' | 'enter'
-
 export type TerminalRightClickMode = 'menu' | 'copy-paste' | 'passthrough'
 
 export type FeedScopeMode = 'full' | 'diff' | 'selected'
@@ -281,8 +297,6 @@ export interface WorkbenchSettings {
   terminalColorScheme: TerminalColorSchemeId
   terminalRightClickMode: TerminalRightClickMode
   terminalShell: string
-  terminalComposerEnabled: boolean
-  terminalComposerSendKey: TerminalComposerSendKey
   // 编译与投喂
   feedScopeMode: FeedScopeMode
   maxBodyChars: number
@@ -330,8 +344,6 @@ export const DEFAULT_WORKBENCH_SETTINGS: WorkbenchSettings = {
   terminalColorScheme: 'campbell',
   terminalRightClickMode: 'menu',
   terminalShell: '',
-  terminalComposerEnabled: false,
-  terminalComposerSendKey: 'ctrl-enter',
   feedScopeMode: 'full',
   maxBodyChars: 1200,
   injectionTemplateId: 'generic',
@@ -446,4 +458,90 @@ export function allocateNextCid(usedCids: Iterable<string>, preferredPrefix = 'C
   }
 
   return `${base}${used.size + 1}`
+}
+
+const IMAGE_FILE_EXT_RE = /\.(png|jpe?g|webp|gif|svg|bmp|ico|avif)$/i
+
+export function isImageFilePath(filePath: string | null | undefined): boolean {
+  if (!filePath) return false
+  return IMAGE_FILE_EXT_RE.test(filePath.trim())
+}
+
+export function isAbsoluteFilePath(filePath: string): boolean {
+  const trimmed = filePath.trim()
+  return /^[a-zA-Z]:[\\/]/.test(trimmed) || /^\\\\/.test(trimmed) || trimmed.startsWith('/')
+}
+
+function normalizePathWithSegments(rawPath: string): string {
+  const useBackslash = /^[a-zA-Z]:[\\/]/.test(rawPath) || rawPath.startsWith('\\\\') || rawPath.includes('\\')
+  const sep = useBackslash ? '\\' : '/'
+  let prefix = ''
+  let rest = rawPath
+
+  const driveMatch = /^([a-zA-Z]:)[\\/](.*)$/.exec(rawPath)
+  if (driveMatch) {
+    prefix = `${driveMatch[1]}${sep}`
+    rest = driveMatch[2] ?? ''
+  } else if (rawPath.startsWith('\\\\')) {
+    const uncParts = rawPath.slice(2).split(/[\\/]+/).filter(Boolean)
+    if (uncParts.length >= 2) {
+      prefix = `\\\\${uncParts[0]}\\${uncParts[1]}\\`
+      rest = uncParts.slice(2).join('\\')
+    }
+  } else if (rawPath.startsWith('/')) {
+    prefix = '/'
+    rest = rawPath.slice(1)
+  }
+
+  const stack: string[] = []
+  for (const seg of rest.split(/[\\/]+/)) {
+    if (!seg || seg === '.') continue
+    if (seg === '..') {
+      if (stack.length > 0) stack.pop()
+    } else {
+      stack.push(seg)
+    }
+  }
+  return `${prefix}${stack.join(sep)}`
+}
+
+/**
+ * Pure, browser-safe resolution of a card's linked file reference to an absolute path.
+ * - Already absolute Windows / UNC / POSIX paths are normalized (`.` / `..` collapsed).
+ * - Relative references are joined onto `baseDir` (when provided) with `.` / `..` collapsed.
+ */
+export function resolveLinkedFileAbsolutePath(rawRef: string, baseDir?: string): string {
+  const trimmed = rawRef.trim()
+  if (!trimmed) return ''
+  if (isAbsoluteFilePath(trimmed)) {
+    return normalizePathWithSegments(trimmed)
+  }
+  // Drive-relative Windows path like `C:foo\bar` cannot be grafted onto another baseDir
+  if (/^[a-zA-Z]:/.test(trimmed)) {
+    return trimmed
+  }
+  const base = (baseDir ?? '').trim()
+  if (!base) return trimmed
+
+  const useBackslash = /^[a-zA-Z]:[\\/]/.test(base) || base.startsWith('\\\\') || base.includes('\\')
+  const sep = useBackslash ? '\\' : '/'
+  const normBase = base.replace(/[\\/]+$/, '')
+  return normalizePathWithSegments(`${normBase}${sep}${trimmed}`)
+}
+
+export interface SavedAssetResult {
+  fullPath: string
+  relPath: string
+  mimeType: string
+  size: number
+}
+
+export interface WorkspaceCardSearchHit {
+  canvasPath: string
+  canvasName: string
+  nodeId: string
+  cid: string
+  title: string
+  snippet: string
+  isGroup?: boolean
 }

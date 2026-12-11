@@ -1,6 +1,8 @@
 import * as React from 'react'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import {
+  ChevronLeft,
+  ChevronRight,
   FileCode2,
   FileText,
   Folder,
@@ -19,11 +21,20 @@ import { useWorkbenchStore, type RightTab } from '@/store/workbenchStore'
 import { TerminalPane, type TerminalPaneHandle } from '@/components/TerminalPane'
 import { NewTabLauncher } from './NewTabLauncher'
 import { FileExplorerPane } from './FileExplorerPane'
-import { FileViewerPane } from './FileViewerPane'
-import { BrowserPane } from './BrowserPane'
-import { CompilePreviewPane } from './CompilePreviewPane'
-import { GitReviewPane } from './GitReviewPane'
 import { Tooltip } from '../ui/primitives'
+
+const FileViewerPane = React.lazy(() =>
+  import('./FileViewerPane').then((m) => ({ default: m.FileViewerPane }))
+)
+const BrowserPane = React.lazy(() =>
+  import('./BrowserPane').then((m) => ({ default: m.BrowserPane }))
+)
+const CompilePreviewPane = React.lazy(() =>
+  import('./CompilePreviewPane').then((m) => ({ default: m.CompilePreviewPane }))
+)
+const GitReviewPane = React.lazy(() =>
+  import('./GitReviewPane').then((m) => ({ default: m.GitReviewPane }))
+)
 import { isImeEvent } from '@/lib/ime'
 import { resolveEffectiveFeedTerminalId } from '@/lib/compileFeed'
 import { cn } from '@/lib/utils'
@@ -83,20 +94,59 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
     const openRightFeatureTab = useWorkbenchStore((s) => s.openRightFeatureTab)
     const updateRightTab = useWorkbenchStore((s) => s.updateRightTab)
     const renameRightTab = useWorkbenchStore((s) => s.renameRightTab)
+    const setTerminalAutoTitle = useWorkbenchStore((s) => s.setTerminalAutoTitle)
     const closeRightTab = useWorkbenchStore((s) => s.closeRightTab)
     const closeOtherRightTabs = useWorkbenchStore((s) => s.closeOtherRightTabs)
     const closeAllRightTabs = useWorkbenchStore((s) => s.closeAllRightTabs)
     const setRightDockOpen = useWorkbenchStore((s) => s.setRightDockOpen)
     const toggleRightDockMaximized = useWorkbenchStore((s) => s.toggleRightDockMaximized)
     const addCardAt = useWorkbenchStore((s) => s.addCardAt)
+    const insertLinkedFileCardsAt = useWorkbenchStore((s) => s.insertLinkedFileCardsAt)
     const showToast = useWorkbenchStore((s) => s.showToast)
 
     const terminalRefs = React.useRef<Map<string, TerminalPaneHandle>>(new Map())
+    const tabStripRef = React.useRef<HTMLDivElement>(null)
+    const tabItemRefs = React.useRef<Map<string, HTMLDivElement>>(new Map())
+    const [tabScrollState, setTabScrollState] = React.useState({ left: false, right: false })
     const [renamingTabId, setRenamingTabId] = React.useState<string | null>(null)
     const [renameDraft, setRenameDraft] = React.useState('')
     const renameComposingRef = React.useRef(false)
     const renameInputRef = React.useRef<HTMLInputElement>(null)
     const skipMenuCloseFocusRef = React.useRef(false)
+
+    const updateTabScrollState = React.useCallback(() => {
+      const el = tabStripRef.current
+      if (!el) return
+      const left = el.scrollLeft > 2
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2
+      setTabScrollState((prev) =>
+        prev.left === left && prev.right === right ? prev : { left, right }
+      )
+    }, [])
+
+    React.useEffect(() => {
+      const el = tabStripRef.current
+      if (!el) return
+      updateTabScrollState()
+      const ro = new ResizeObserver(updateTabScrollState)
+      ro.observe(el)
+      return () => ro.disconnect()
+    }, [rightTabs.length, updateTabScrollState])
+
+    React.useEffect(() => {
+      const activeEl = tabItemRefs.current.get(activeRightTabId)
+      if (activeEl) {
+        activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
+      }
+      const timer = setTimeout(updateTabScrollState, 160)
+      return () => clearTimeout(timer)
+    }, [activeRightTabId, rightTabs.length, updateTabScrollState])
+
+    const scrollTabsBy = React.useCallback((delta: number) => {
+      const el = tabStripRef.current
+      if (!el) return
+      el.scrollBy({ left: delta, behavior: 'smooth' })
+    }, [])
 
     const beginRenameTab = React.useCallback(
       (tab: RightTab) => {
@@ -200,13 +250,19 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
 
     const handleSendEntryToCanvas = React.useCallback(
       (entry: WorkspaceFileEntry) => {
-        addCardAt(260 + Math.random() * 80, 180 + Math.random() * 60, {
+        const x = 260 + Math.random() * 80
+        const y = 180 + Math.random() * 60
+        if (!entry.isDir) {
+          insertLinkedFileCardsAt(x, y, [{ fullPath: entry.fullPath, name: entry.name }])
+          return
+        }
+        addCardAt(x, y, {
           title: entry.name,
-          body: `${entry.isDir ? t('dock.card.dirLabel') : t('dock.card.fileLabel')}：\`${entry.fullPath}\``
+          body: `${t('dock.card.dirLabel')}：\`${entry.fullPath}\``
         })
         showToast(t('dock.toast.entrySent', { name: entry.name }))
       },
-      [addCardAt, showToast, t]
+      [addCardAt, insertLinkedFileCardsAt, showToast, t]
     )
 
     const handleSendContentToCanvas = React.useCallback(
@@ -231,33 +287,69 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
               : 'border-[var(--border-subtle)] bg-[var(--bg-sidebar)] text-[var(--text-secondary)]'
           )}
         >
-          <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {rightTabs.map((tab) => {
-              const active = tab.id === activeRightTabId
-              return (
-                <ContextMenu.Root key={tab.id}>
-                  <ContextMenu.Trigger asChild>
-                    <div
-                      onClick={() => setActiveRightTab(tab.id)}
-                      onDoubleClick={(e) => {
-                        if (tab.type === 'terminal') {
-                          e.stopPropagation()
-                          beginRenameTab(tab)
+          <div className="flex min-w-0 flex-1 items-center gap-0.5">
+            {tabScrollState.left && (
+              <button
+                type="button"
+                aria-label={t('dock.scrollTabsLeft')}
+                onClick={() => scrollTabsBy(-140)}
+                className={cn(
+                  'flex h-5 w-4 shrink-0 cursor-pointer items-center justify-center rounded transition-colors',
+                  isDarkSurface
+                    ? 'text-[#9d988f] hover:bg-white/10 hover:text-[#f2eee7]'
+                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                )}
+              >
+                <ChevronLeft className="h-3 w-3" />
+              </button>
+            )}
+            <div
+              ref={tabStripRef}
+              onScroll={updateTabScrollState}
+              onWheel={(e) => {
+                const el = tabStripRef.current
+                if (!el || el.scrollWidth <= el.clientWidth) return
+                const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY
+                if (delta !== 0) {
+                  el.scrollLeft += delta
+                  updateTabScrollState()
+                }
+              }}
+              className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
+              {rightTabs.map((tab) => {
+                const active = tab.id === activeRightTabId
+                return (
+                  <ContextMenu.Root key={tab.id}>
+                    <ContextMenu.Trigger asChild>
+                      <div
+                        ref={(el) => {
+                          if (el) {
+                            tabItemRefs.current.set(tab.id, el)
+                          } else {
+                            tabItemRefs.current.delete(tab.id)
+                          }
+                        }}
+                        onClick={() => setActiveRightTab(tab.id)}
+                        onDoubleClick={(e) => {
+                          if (tab.type === 'terminal') {
+                            e.stopPropagation()
+                            beginRenameTab(tab)
+                          }
+                        }}
+                        onMouseDown={(e) => {
+                          if (e.button === 1) {
+                            e.preventDefault()
+                            closeRightTab(tab.id)
+                          }
+                        }}
+                        title={
+                          tab.type === 'terminal'
+                            ? `${tabLabel(tab)} (${t('dock.tab.renameTip')})`
+                            : tabLabel(tab)
                         }
-                      }}
-                      onMouseDown={(e) => {
-                        if (e.button === 1) {
-                          e.preventDefault()
-                          closeRightTab(tab.id)
-                        }
-                      }}
-                      title={
-                        tab.type === 'terminal'
-                          ? `${tabLabel(tab)} (${t('dock.tab.renameTip')})`
-                          : tabLabel(tab)
-                      }
-                      className={cn(
-                        'group flex h-5.5 max-w-[144px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 text-[11px] transition-colors',
+                        className={cn(
+                          'group flex h-5.5 max-w-[120px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 text-[11px] transition-colors',
                         active
                           ? isDarkSurface
                             ? 'bg-white/12 font-medium text-[#f2eee7]'
@@ -358,6 +450,22 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
               )
             })}
 
+            </div>
+            {tabScrollState.right && (
+              <button
+                type="button"
+                aria-label={t('dock.scrollTabsRight')}
+                onClick={() => scrollTabsBy(140)}
+                className={cn(
+                  'flex h-5 w-4 shrink-0 cursor-pointer items-center justify-center rounded transition-colors',
+                  isDarkSurface
+                    ? 'text-[#9d988f] hover:bg-white/10 hover:text-[#f2eee7]'
+                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                )}
+              >
+                <ChevronRight className="h-3 w-3" />
+              </button>
+            )}
             <Tooltip content={t('dock.newTabTip')} side="bottom">
               <button
                 type="button"
@@ -449,14 +557,10 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
                     onQuickFeed={onQuickFeed}
                     onOpenCompilePreview={() => openRightFeatureTab('compile')}
                     onShellChange={(shellName) => {
-                      const liveTab = useWorkbenchStore
-                        .getState()
-                        .rightTabs.find((rt) => rt.id === tab.id)
-                      if (liveTab?.type === 'terminal' && liveTab.customTitle) return
-                      updateRightTab(tab.id, {
-                        title: shellName || t('terminal.defaultName'),
-                        titleKey: undefined
-                      })
+                      setTerminalAutoTitle(tab.id, shellName || t('terminal.defaultName'), false)
+                    }}
+                    onFirstCommand={(commandTitle) => {
+                      setTerminalAutoTitle(tab.id, commandTitle, true)
                     }}
                   />
                 </div>
@@ -469,7 +573,9 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
                   key={tab.id}
                   className={cn('h-full w-full', !isActive && 'hidden')}
                 >
-                  <BrowserPane tabId={tab.id} initialUrl={tab.url} />
+                  <React.Suspense fallback={<div className="h-full w-full" />}>
+                    <BrowserPane tabId={tab.id} initialUrl={tab.url} />
+                  </React.Suspense>
                 </div>
               )
             }
@@ -498,13 +604,15 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
             if (tab.type === 'file-view') {
               return (
                 <div key={tab.id} className="wb-tab-fade h-full w-full">
-                  <FileViewerPane
-                    filePath={tab.filePath}
-                    relPath={tab.relPath}
-                    forceRaw={tab.forceRaw}
-                    onCopyPath={handleCopyPath}
-                    onSendContentToCanvas={handleSendContentToCanvas}
-                  />
+                  <React.Suspense fallback={<div className="h-full w-full" />}>
+                    <FileViewerPane
+                      filePath={tab.filePath}
+                      relPath={tab.relPath}
+                      forceRaw={tab.forceRaw}
+                      onCopyPath={handleCopyPath}
+                      onSendContentToCanvas={handleSendContentToCanvas}
+                    />
+                  </React.Suspense>
                 </div>
               )
             }
@@ -512,17 +620,21 @@ export const RightDock = React.forwardRef<RightDockHandle, RightDockProps>(
             if (tab.type === 'compile') {
               return (
                 <div key={tab.id} className="wb-tab-fade h-full w-full">
-                  <CompilePreviewPane
-                    onFeedByFile={onQuickFeed}
-                    onDirectInject={onDirectInject}
-                  />
+                  <React.Suspense fallback={<div className="h-full w-full" />}>
+                    <CompilePreviewPane
+                      onFeedByFile={onQuickFeed}
+                      onDirectInject={onDirectInject}
+                    />
+                  </React.Suspense>
                 </div>
               )
             }
 
             return (
               <div key={tab.id} className="wb-tab-fade h-full w-full">
-                <GitReviewPane />
+                <React.Suspense fallback={<div className="h-full w-full" />}>
+                  <GitReviewPane />
+                </React.Suspense>
               </div>
             )
           })}

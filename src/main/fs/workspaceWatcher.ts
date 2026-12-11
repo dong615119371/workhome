@@ -1,7 +1,8 @@
 import fs from 'fs'
 import path from 'path'
 import type { WorkspaceExternalChangeEvent } from '@shared/types'
-import { listWorkspaceCanvases } from './canvasFiles'
+import { getWorkspaceCanvasesDir, listWorkspaceCanvases } from './canvasFiles'
+import { ensureWorkbenchGitignore } from './sessionState'
 
 const INTERNAL_WRITE_SUPPRESS_MS = 900
 const DEBOUNCE_MS = 180
@@ -34,15 +35,17 @@ export class WorkspaceWatcher {
     }
     this.close()
     this.watchedFolder = resolved
-    fs.mkdirSync(resolved, { recursive: true })
+    const canvasesDir = getWorkspaceCanvasesDir(resolved)
+    fs.mkdirSync(canvasesDir, { recursive: true })
+    ensureWorkbenchGitignore(resolved)
 
     try {
-      this.watcher = fs.watch(resolved, { persistent: false }, (_eventType, filename) => {
+      this.watcher = fs.watch(canvasesDir, { persistent: false }, (_eventType, filename) => {
         if (!filename) return
         const name = String(filename)
         // Ignore atomic temp files (*.tmp) and non-.canvas files
         if (!name.toLowerCase().endsWith('.canvas')) return
-        const fullPath = path.resolve(resolved, name)
+        const fullPath = path.resolve(canvasesDir, name)
         const key = normalizePathKey(fullPath)
         const markedAt = this.recentInternalWrites.get(key)
         if (markedAt && Date.now() - markedAt < INTERNAL_WRITE_SUPPRESS_MS) {

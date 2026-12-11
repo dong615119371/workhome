@@ -1,11 +1,16 @@
 import * as React from 'react'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import {
+  ChevronDown,
+  ChevronRight,
   Copy,
   CopyPlus,
   FileText,
+  Folder,
   FolderOpen,
+  FolderPlus,
   FolderSearch,
+  Lock,
   Moon,
   PanelLeftClose,
   PanelRightClose,
@@ -14,9 +19,11 @@ import {
   RefreshCw,
   Settings,
   Sun,
-  Trash2
+  Trash2,
+  Unlock
 } from 'lucide-react'
 import { useWorkbenchStore } from '@/store/workbenchStore'
+import { buildCanvasTree, type CanvasTreeNode } from '@/lib/canvasTree'
 import { isImeEvent } from '@/lib/ime'
 import { Button, Tooltip } from './ui/primitives'
 import { cn } from '@/lib/utils'
@@ -29,6 +36,7 @@ interface WorkspaceSidebarProps {
 export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): React.JSX.Element {
   const { t } = useT()
   const workspaceFolder = useWorkbenchStore((s) => s.workspaceFolder)
+  const recentWorkspaces = useWorkbenchStore((s) => s.recentWorkspaces)
   const canvases = useWorkbenchStore((s) => s.canvases)
   const activeCanvasPath = useWorkbenchStore((s) => s.activeCanvasPath)
   const theme = useWorkbenchStore((s) => s.theme)
@@ -37,9 +45,12 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
   const hasAvailableUpdate = useWorkbenchStore((s) => s.updateCheck?.status === 'available')
 
   const selectWorkspaceFolder = useWorkbenchStore((s) => s.selectWorkspaceFolder)
+  const openWorkspaceFolder = useWorkbenchStore((s) => s.openWorkspaceFolder)
   const refreshCanvases = useWorkbenchStore((s) => s.refreshCanvases)
   const openCanvas = useWorkbenchStore((s) => s.openCanvas)
   const createCanvas = useWorkbenchStore((s) => s.createCanvas)
+  const createSubCanvasUnder = useWorkbenchStore((s) => s.createSubCanvasUnder)
+  const setCanvasReadOnly = useWorkbenchStore((s) => s.setCanvasReadOnly)
   const renameCanvas = useWorkbenchStore((s) => s.renameCanvas)
   const duplicateCanvas = useWorkbenchStore((s) => s.duplicateCanvas)
   const deleteCanvas = useWorkbenchStore((s) => s.deleteCanvas)
@@ -53,6 +64,71 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
   const [newName, setNewName] = React.useState('')
   const [renamingPath, setRenamingPath] = React.useState<string | null>(null)
   const [renameDraft, setRenameDraft] = React.useState('')
+  const [creatingSubFor, setCreatingSubFor] = React.useState<{
+    treeKey: string
+    parentPath: string
+  } | null>(null)
+  const [subCanvasDraft, setSubCanvasDraft] = React.useState('')
+  const subCanvasDoneRef = React.useRef(false)
+  const [collapsedTreeKeys, setCollapsedTreeKeys] = React.useState<Record<string, boolean>>({})
+  const [workspaceMenuOpen, setWorkspaceMenuOpen] = React.useState(false)
+  const workspaceMenuRef = React.useRef<HTMLDivElement>(null)
+
+  React.useEffect(() => {
+    if (!workspaceMenuOpen) return
+    const onPointerDown = (e: PointerEvent): void => {
+      if (!workspaceMenuRef.current?.contains(e.target as Node)) {
+        setWorkspaceMenuOpen(false)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setWorkspaceMenuOpen(false)
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [workspaceMenuOpen])
+
+  const canvasTree = React.useMemo(() => buildCanvasTree(canvases), [canvases])
+
+  // Auto-expand ancestor folders when navigating into a nested sub-canvas
+  React.useEffect(() => {
+    if (!activeCanvasPath) return
+    const targetLower = activeCanvasPath.toLowerCase()
+    const ancestorKeys: string[] = []
+    const findPath = (nodes: CanvasTreeNode[], stack: string[]): boolean => {
+      for (const node of nodes) {
+        if (node.canvas.fullPath.toLowerCase() === targetLower) {
+          ancestorKeys.push(...stack)
+          return true
+        }
+        if (node.children.length > 0 && findPath(node.children, [...stack, node.treeKey])) {
+          return true
+        }
+      }
+      return false
+    }
+    if (findPath(canvasTree, []) && ancestorKeys.length > 0) {
+      setCollapsedTreeKeys((prev) => {
+        let changed = false
+        const next = { ...prev }
+        for (const k of ancestorKeys) {
+          if (next[k]) {
+            delete next[k]
+            changed = true
+          }
+        }
+        return changed ? next : prev
+      })
+    }
+  }, [activeCanvasPath, canvasTree])
+
+  const toggleTreeFolder = React.useCallback((treeKey: string) => {
+    setCollapsedTreeKeys((prev) => ({ ...prev, [treeKey]: !prev[treeKey] }))
+  }, [])
 
   const folderShortName = React.useMemo(() => {
     if (!workspaceFolder) return t('sidebar.noWorkspace')
@@ -75,6 +151,35 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
     await renameCanvas(filePath, trimmed)
   }
 
+  const startCreateSubCanvas = (treeKey: string, parentPath: string): void => {
+    setCollapsedTreeKeys((prev) => {
+      if (!prev[treeKey]) return prev
+      const next = { ...prev }
+      delete next[treeKey]
+      return next
+    })
+    subCanvasDoneRef.current = false
+    setCreatingSubFor({ treeKey, parentPath })
+    setSubCanvasDraft('')
+  }
+
+  const cancelCreateSubCanvas = (): void => {
+    subCanvasDoneRef.current = true
+    setCreatingSubFor(null)
+    setSubCanvasDraft('')
+  }
+
+  const submitCreateSubCanvas = async (): Promise<void> => {
+    if (subCanvasDoneRef.current) return
+    subCanvasDoneRef.current = true
+    const target = creatingSubFor
+    const trimmed = subCanvasDraft.trim()
+    setCreatingSubFor(null)
+    setSubCanvasDraft('')
+    if (!target || !trimmed) return
+    await createSubCanvasUnder(target.parentPath, trimmed)
+  }
+
   const copyCanvasPath = (fullPath: string): void => {
     void navigator.clipboard.writeText(fullPath)
     showToast(t('sidebar.copiedAbs'))
@@ -90,17 +195,88 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
       )}
     >
       {/* Workspace directory header */}
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-2">
-        <Tooltip content={workspaceFolder || t('sidebar.chooseFolderTip')} side="bottom">
+      <div
+        ref={workspaceMenuRef}
+        className="relative flex h-9 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-2"
+      >
+        <Tooltip content={workspaceFolder || t('sidebar.switchWorkspaceTip')} side="bottom">
           <button
             type="button"
-            onClick={() => void selectWorkspaceFolder()}
+            onClick={() => {
+              if (recentWorkspaces.length > 1) {
+                setWorkspaceMenuOpen((v) => !v)
+              } else {
+                void selectWorkspaceFolder()
+              }
+            }}
             className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded px-1.5 py-1 text-left hover:bg-[var(--bg-hover)]"
           >
             <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
             <span className="truncate text-xs font-semibold">{folderShortName}</span>
+            {recentWorkspaces.length > 1 && (
+              <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+            )}
           </button>
         </Tooltip>
+
+        {workspaceMenuOpen && (
+          <div className="wb-popover-in absolute top-9 left-2 right-2 z-40 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 text-xs shadow-xl">
+            <div className="px-2 py-1 text-[10.5px] font-medium text-[var(--text-muted)]">
+              {t('sidebar.recentWorkspaces')}
+            </div>
+            <div className="max-h-56 overflow-y-auto">
+              {recentWorkspaces.map((folder) => {
+                const parts = folder.split(/[\\/]/).filter(Boolean)
+                const base = parts[parts.length - 1] ?? folder
+                const isCurrent =
+                  folder.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() ===
+                  workspaceFolder.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+                return (
+                  <button
+                    key={folder}
+                    type="button"
+                    title={folder}
+                    onClick={() => {
+                      setWorkspaceMenuOpen(false)
+                      if (!isCurrent) void openWorkspaceFolder(folder)
+                    }}
+                    className={cn(
+                      'flex w-full cursor-pointer flex-col rounded px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]',
+                      isCurrent && 'bg-[var(--bg-muted)]/80'
+                    )}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={cn(
+                          'h-1.5 w-1.5 shrink-0 rounded-full',
+                          isCurrent ? 'bg-[var(--accent)]' : 'bg-transparent'
+                        )}
+                      />
+                      <span className="truncate font-medium text-[var(--text-primary)]">
+                        {base}
+                      </span>
+                    </div>
+                    <span className="truncate pl-3 font-mono text-[10px] text-[var(--text-muted)]">
+                      {folder}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+            <div className="my-1 h-px bg-[var(--border-subtle)]" />
+            <button
+              type="button"
+              onClick={() => {
+                setWorkspaceMenuOpen(false)
+                void selectWorkspaceFolder()
+              }}
+              className="flex w-full cursor-pointer items-center gap-1.5 rounded px-2 py-1.5 text-left text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <FolderSearch className="h-3.5 w-3.5 shrink-0 opacity-75" />
+              <span>{t('sidebar.openOtherWorkspace')}</span>
+            </button>
+          </div>
+        )}
 
         <div className="flex shrink-0 items-center gap-0.5">
           <Tooltip content={t('sidebar.refreshList')}>
@@ -181,14 +357,18 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
         </div>
 
         <ul className="space-y-0.5">
-          {canvases.map((c) => {
-            const active =
-              Boolean(activeCanvasPath) &&
-              c.fullPath.toLowerCase() === activeCanvasPath!.toLowerCase()
-            const isRenaming = renamingPath === c.fullPath
-            const canDelete = canvases.length > 1
-            return (
-                <li key={c.fullPath}>
+          {(() => {
+            const renderTreeNode = (node: CanvasTreeNode): React.ReactNode => {
+              const c = node.canvas
+              const active =
+                Boolean(activeCanvasPath) &&
+                c.fullPath.toLowerCase() === activeCanvasPath!.toLowerCase()
+              const isRenaming = renamingPath === c.fullPath
+              const canDelete = canvases.length > 1
+              const hasChildren = node.children.length > 0
+              const isExpanded = hasChildren && !collapsedTreeKeys[node.treeKey]
+              return (
+                <li key={node.treeKey}>
                   {isRenaming ? (
                     <div className="px-1 py-0.5">
                       <input
@@ -211,15 +391,50 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
                         <div
                           onClick={() => void openCanvas(c.fullPath)}
                           className={cn(
-                            'group flex cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-xs transition-colors',
+                            'group flex cursor-pointer items-center justify-between rounded-md px-1.5 py-1.5 text-xs transition-colors',
                             active
                               ? 'bg-[var(--bg-card)] font-medium text-[var(--text-primary)] shadow-[0_1px_1px_rgba(0,0,0,0.03)]'
                               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                           )}
                         >
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <FileText className="h-3.5 w-3.5 shrink-0 opacity-65" />
+                          <div className="flex min-w-0 items-center gap-1">
+                            {hasChildren ? (
+                              <button
+                                type="button"
+                                aria-label={t('sidebar.toggleSubCanvases')}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  toggleTreeFolder(node.treeKey)
+                                }}
+                                className="flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown className="h-3 w-3" />
+                                ) : (
+                                  <ChevronRight className="h-3 w-3" />
+                                )}
+                              </button>
+                            ) : (
+                              <span className="h-4 w-3 shrink-0" />
+                            )}
+                            {hasChildren ? (
+                              isExpanded ? (
+                                <FolderOpen className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                              ) : (
+                                <Folder className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                              )
+                            ) : (
+                              <FileText className="h-3.5 w-3.5 shrink-0 opacity-65" />
+                            )}
                             <span className="truncate">{c.name}</span>
+                            {c.readOnly && (
+                              <span
+                                title={t('sidebar.readOnlyTip')}
+                                className="flex shrink-0 items-center text-[var(--text-muted)]/80"
+                              >
+                                <Lock className="h-2.5 w-2.5" />
+                              </span>
+                            )}
                           </div>
 
                           <div className="flex shrink-0 items-center gap-0.5">
@@ -265,6 +480,13 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
                             <span>{t('sidebar.openCanvas')}</span>
                           </ContextMenu.Item>
                           <ContextMenu.Item
+                            onSelect={() => startCreateSubCanvas(node.treeKey, c.fullPath)}
+                            className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
+                          >
+                            <FolderPlus className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                            <span>{t('sidebar.newSubCanvas')}</span>
+                          </ContextMenu.Item>
+                          <ContextMenu.Item
                             onSelect={() => {
                               setRenamingPath(c.fullPath)
                               setRenameDraft(c.name)
@@ -280,6 +502,19 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
                           >
                             <CopyPlus className="h-3.5 w-3.5 shrink-0 opacity-70" />
                             <span>{t('sidebar.duplicate')}</span>
+                          </ContextMenu.Item>
+                          <ContextMenu.Item
+                            onSelect={() => void setCanvasReadOnly(c.fullPath, !c.readOnly)}
+                            className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
+                          >
+                            {c.readOnly ? (
+                              <Unlock className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                            ) : (
+                              <Lock className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                            )}
+                            <span>
+                              {c.readOnly ? t('sidebar.unsetReadOnly') : t('sidebar.setReadOnly')}
+                            </span>
                           </ContextMenu.Item>
                           <ContextMenu.Separator className="my-1 h-px bg-[var(--border-subtle)]" />
                           <ContextMenu.Item
@@ -316,9 +551,40 @@ export function WorkspaceSidebar({ side = 'left' }: WorkspaceSidebarProps): Reac
                       </ContextMenu.Portal>
                     </ContextMenu.Root>
                   )}
+                  {(isExpanded || creatingSubFor?.treeKey === node.treeKey) && (
+                    <ul className="mt-0.5 ml-3 space-y-0.5 border-l border-[var(--border-subtle)] pl-1.5">
+                      {creatingSubFor?.treeKey === node.treeKey && (
+                        <li className="px-1 py-0.5">
+                          <input
+                            autoFocus
+                            type="text"
+                            value={subCanvasDraft}
+                            placeholder={t('sidebar.newSubCanvasPlaceholder')}
+                            onChange={(e) => setSubCanvasDraft(e.target.value)}
+                            onBlur={() => void submitCreateSubCanvas()}
+                            onKeyDown={(e) => {
+                              if (isImeEvent(e)) return
+                              if (e.key === 'Enter') {
+                                e.preventDefault()
+                                void submitCreateSubCanvas()
+                              }
+                              if (e.key === 'Escape') {
+                                e.preventDefault()
+                                cancelCreateSubCanvas()
+                              }
+                            }}
+                            className="w-full rounded border border-[var(--border-focus)] bg-[var(--bg-card)] px-2 py-1 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none select-text"
+                          />
+                        </li>
+                      )}
+                      {isExpanded && node.children.map((child) => renderTreeNode(child))}
+                    </ul>
+                  )}
                 </li>
               )
-            })}
+            }
+            return canvasTree.map((node) => renderTreeNode(node))
+          })()}
         </ul>
       </div>
 

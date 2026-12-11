@@ -6,12 +6,15 @@ import {
   appendCardToDoc,
   appendEdgeToDoc,
   appendSubgraphToDoc,
+  editAuthorizedCardInDoc,
+  isCanvasReadOnly,
   resolveNodeByRef,
   validateCanvasSide,
   validateCardColor,
   validateEdgeColor,
   validateEdgePattern,
-  type BatchGraphSpec
+  type BatchGraphSpec,
+  type CardEditPatch
 } from '@shared/canvasMutation'
 import {
   LEGACY_KIND_LABEL,
@@ -19,6 +22,7 @@ import {
   normalizeCardCid,
   type CanvasDoc,
   type CanvasNodeRaw,
+  type CardColorPreset,
   type CompileMode
 } from '@shared/types'
 import {
@@ -26,6 +30,7 @@ import {
   createEmptyCanvasDoc,
   duplicateCanvasFile,
   getCompiledMarkdownPath,
+  getWorkspaceCanvasesDir,
   listWorkspaceCanvases,
   listWorkspaceDir,
   loadSubCanvasBundle,
@@ -36,6 +41,7 @@ import {
   searchWorkspaceFiles,
   writeCompiledMarkdown
 } from '../main/fs'
+import { ensureWorkbenchGitignore } from '../main/fs/sessionState'
 import { withFileLockSync } from '../main/fs/pathGuard'
 import { getBoolFlag, getNumberFlag, getStringFlag, parseArgv } from './argParser'
 import {
@@ -80,6 +86,50 @@ const FORBIDDEN_VERBS = new Set([
   'disconnect'
 ])
 
+class CliPermissionError extends Error {
+  readonly code: string
+  readonly exitCode = 2
+
+  constructor(code: string, message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
+function assertWritableCanvas(doc: CanvasDoc, canvasPath: string): void {
+  if (isCanvasReadOnly(doc)) {
+    throw new CliPermissionError(
+      'CANVAS_READ_ONLY',
+      `Canvas "${path.basename(canvasPath)}" is marked read-only; CLI writes are blocked.`
+    )
+  }
+}
+
+function getOptionalStringValueFlag(
+  flags: Record<string, string | boolean>,
+  key: string
+): string | undefined {
+  const v = flags[key]
+  if (v === undefined) return undefined
+  if (v === true) {
+    throw new Error(`Flag --${key} expects a value`)
+  }
+  return typeof v === 'string' ? v : undefined
+}
+
+function parseOptionalBoolFlag(
+  flags: Record<string, string | boolean>,
+  key: string
+): boolean | undefined {
+  const v = flags[key]
+  if (v === undefined) return undefined
+  if (typeof v === 'boolean') return v
+  const lower = v.trim().toLowerCase()
+  if (lower === 'true' || lower === '1') return true
+  if (lower === 'false' || lower === '0') return false
+  throw new Error(`Invalid --${key} value "${v}" (expected: true | false)`)
+}
+
 function formatOut(data: unknown, asJson: boolean, textFallback: string): string {
   if (asJson) return JSON.stringify(data, null, 2) + '\n'
   return textFallback.endsWith('\n') ? textFallback : textFallback + '\n'
@@ -118,14 +168,17 @@ function resolveCanvasPath(
   const rawRef = canvasArg?.trim()
 
   if (rawRef) {
-    // 1. Direct path inside workspace (relative or absolute)
-    const candidatePath = path.isAbsolute(rawRef)
-      ? rawRef
-      : path.resolve(workspaceFolder, rawRef)
-    const withExt = candidatePath.toLowerCase().endsWith('.canvas')
-      ? candidatePath
-      : `${candidatePath}.canvas`
-    for (const p of [candidatePath, withExt]) {
+    // 1. Direct path inside workspace (`.workbench/canvases/`, relative, or absolute)
+    const canvasesDir = getWorkspaceCanvasesDir(workspaceFolder)
+    const rawCandidates = path.isAbsolute(rawRef)
+      ? [rawRef]
+      : [path.resolve(canvasesDir, rawRef), path.resolve(workspaceFolder, rawRef)]
+    const expanded: string[] = []
+    for (const c of rawCandidates) {
+      expanded.push(c)
+      if (!c.toLowerCase().endsWith('.canvas')) expanded.push(`${c}.canvas`)
+    }
+    for (const p of expanded) {
       try {
         const safe = assertInsideWorkspace(workspaceFolder, p)
         if (safe.toLowerCase().endsWith('.canvas') && fs.existsSync(safe)) {
@@ -267,23 +320,39 @@ interface EnrichedCanvasInfo {
   nodeCount: number
   compiledMarkdownPath: string
   compiledMarkdownExists: boolean
+  readOnly: boolean
   isActive: boolean
   linkedSubCanvases: LinkedSubCanvasInfo[]
 }
 
 /**
- * `--hidden` is a valueless flag; the shared argv parser treats unknown flags
- * as value-taking. Normalize only when the next token is not an explicit
- * boolean value, so `files --hidden docs` keeps `docs` as a positional.
+ * Normalize valueless / space-separated boolean flags:
+ * - `--hidden` keeps positional targets like `files --hidden docs` intact.
+ * - `--collapsed true|false|1|0` is rewritten to `--collapsed=<val>` because
+ *   `argParser` treats `collapsed` as a boolean flag unless `=` is used.
  */
-function normalizeHiddenArgv(argv: string[]): string[] {
-  return argv.map((token, index) => {
-    if (token !== '--hidden') return token
-    const next = argv[index + 1]
-    const hasExplicitValue =
-      next !== undefined && !next.startsWith('--') && /^(true|false|1|0)$/i.test(next)
-    return hasExplicitValue ? token : '--hidden=true'
-  })
+function normalizeCliArgv(argv: string[]): string[] {
+  const out: string[] = []
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i]
+    if (token === '--hidden') {
+      const next = argv[i + 1]
+      const hasExplicitValue =
+        next !== undefined && !next.startsWith('--') && /^(true|false|1|0)$/i.test(next)
+      out.push(hasExplicitValue ? token : '--hidden=true')
+      continue
+    }
+    if (token === '--collapsed') {
+      const next = argv[i + 1]
+      if (next !== undefined && !next.startsWith('--') && /^(true|false|1|0)$/i.test(next)) {
+        out.push(`--collapsed=${next}`)
+        i += 1
+        continue
+      }
+    }
+    out.push(token)
+  }
+  return out
 }
 
 function resolveWorkspaceSubpath(workspaceFolder: string, subpath: string): string {
@@ -315,9 +384,24 @@ function resolveWorkspaceFileReference(
   rawRef: string
 ): Pick<CanvasFileLinkInfo, 'resolvedPath' | 'exists' | 'outsideWorkspace'> {
   const trimmed = rawRef.trim()
+  const isCanvasRef = trimmed.toLowerCase().endsWith('.canvas')
+  const fromDir = path.dirname(fromCanvasPath)
+  const canvasesDir = path.resolve(getWorkspaceCanvasesDir(workspaceFolder))
+  const relFromCanvases = path.relative(canvasesDir, path.resolve(fromDir))
+  const inCanvasesDir =
+    relFromCanvases === '' ||
+    (!relFromCanvases.startsWith('..') && !path.isAbsolute(relFromCanvases))
   const candidates = path.isAbsolute(trimmed)
     ? [trimmed]
-    : [path.resolve(path.dirname(fromCanvasPath), trimmed), path.resolve(workspaceFolder, trimmed)]
+    : isCanvasRef
+      ? [
+          path.resolve(fromDir, trimmed),
+          path.resolve(canvasesDir, trimmed),
+          path.resolve(workspaceFolder, trimmed)
+        ]
+      : inCanvasesDir
+        ? [path.resolve(workspaceFolder, trimmed)]
+        : [path.resolve(workspaceFolder, trimmed), path.resolve(fromDir, trimmed)]
 
   const safeCandidates: string[] = []
   const seen = new Set<string>()
@@ -396,6 +480,7 @@ function buildEnrichedCanvases(
     fullPath: string
     updatedAt: number
     nodeCount: number
+    readOnly?: boolean
   }>,
   activeCanvasPath: string | null
 ): EnrichedCanvasInfo[] {
@@ -408,6 +493,7 @@ function buildEnrichedCanvases(
       fullPath,
       compiledMarkdownPath,
       compiledMarkdownExists: fs.existsSync(compiledMarkdownPath),
+      readOnly: Boolean(c.readOnly),
       isActive: samePath(fullPath, activeCanvasPath),
       linkedSubCanvases: toLinkedSubCanvases(links)
     }
@@ -470,6 +556,8 @@ function summarizeDocForRead(canvasPath: string, doc: CanvasDoc): Record<string,
         tag: n['x-wb']?.tag ?? null,
         color: n['x-wb']?.colorPreset ?? 'none',
         collapsed: Boolean(n['x-wb']?.collapsed),
+        aiEditable: Boolean(n['x-wb']?.aiEditable),
+        locked: Boolean(n['x-wb']?.locked),
         x: Math.round(n.x ?? 0),
         y: Math.round(n.y ?? 0),
         width: Math.round(n.width ?? 260),
@@ -500,6 +588,7 @@ function summarizeDocForRead(canvasPath: string, doc: CanvasDoc): Record<string,
   return {
     canvasPath,
     canvasName: path.basename(canvasPath, path.extname(canvasPath)),
+    readOnly: isCanvasReadOnly(doc),
     cardCount: cards.length,
     edgeCount: edges.length,
     bounds: {
@@ -514,7 +603,7 @@ function summarizeDocForRead(canvasPath: string, doc: CanvasDoc): Record<string,
 export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
   const cwd = io.cwd ?? process.cwd()
   const env = io.env ?? process.env
-  const parsed = parseArgv(normalizeHiddenArgv(argv))
+  const parsed = parseArgv(normalizeCliArgv(argv))
   const asJson = getBoolFlag(parsed.flags, 'json')
 
   try {
@@ -539,10 +628,10 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
       }
     }
 
-    if (resource === 'guide') {
+    if (resource === 'guide' || resource === 'helper') {
       const workspaceFolder = resolveWorkspaceFolder(parsed.flags, cwd, env)
       let activeCanvasPath: string | null = null
-      let canvases: { name: string; nodeCount: number; isActive: boolean }[] = []
+      let canvases: { name: string; nodeCount: number; isActive: boolean; readOnly?: boolean }[] = []
       try {
         const info = listWorkspaceCanvases(workspaceFolder)
         try {
@@ -557,7 +646,8 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         canvases = info.canvases.map((c) => ({
           name: c.name,
           nodeCount: c.nodeCount,
-          isActive: samePath(c.fullPath, activeCanvasPath)
+          isActive: samePath(c.fullPath, activeCanvasPath),
+          ...(c.readOnly ? { readOnly: true } : {})
         }))
       } catch {
         // Workspace may not exist yet; still output static guide
@@ -585,7 +675,13 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
     }
 
     // Hard block any destructive verbs at top-level or subcommand level
-    if (FORBIDDEN_VERBS.has(resource.toLowerCase()) || (action && FORBIDDEN_VERBS.has(action.toLowerCase()))) {
+    // (carving out ONLY `workhome card edit` for user-authorized `[editable]` cards)
+    const isAuthorizedCardEdit = resource === 'card' && action === 'edit'
+    if (
+      !isAuthorizedCardEdit &&
+      (FORBIDDEN_VERBS.has(resource.toLowerCase()) ||
+        (action && FORBIDDEN_VERBS.has(action.toLowerCase())))
+    ) {
       return {
         exitCode: 2,
         stdout: '',
@@ -606,14 +702,24 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         const safeActive = assertInsideWorkspace(workspaceFolder, activeCanvasPath)
         const name = path.basename(safeActive, path.extname(safeActive))
         const compiledMarkdownPath = getCompiledMarkdownPath(workspaceFolder, name, 'full')
+        let fallbackNodeCount = 0
+        let fallbackReadOnly = false
+        try {
+          const activeDoc = readCanvasFile(safeActive, workspaceFolder)
+          fallbackNodeCount = activeDoc.nodes.filter((n) => n.type !== 'group').length
+          fallbackReadOnly = isCanvasReadOnly(activeDoc)
+        } catch {
+          // ignore unreadable active canvas
+        }
         activeCanvas = {
           name,
           fileName: path.basename(safeActive),
           fullPath: safeActive,
           updatedAt: fs.existsSync(safeActive) ? fs.statSync(safeActive).mtimeMs : 0,
-          nodeCount: 0,
+          nodeCount: fallbackNodeCount,
           compiledMarkdownPath,
           compiledMarkdownExists: fs.existsSync(compiledMarkdownPath),
+          readOnly: fallbackReadOnly,
           isActive: true,
           linkedSubCanvases: toLinkedSubCanvases(
             inspectCanvasFileLinks(workspaceFolder, safeActive)
@@ -632,7 +738,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
       }
       const text = [
         `Workspace: ${workspaceFolder}`,
-        `Active canvas: ${activeCanvas?.name ?? '(none)'}`,
+        `Active canvas: ${activeCanvas ? `${activeCanvas.name}${activeCanvas.readOnly ? ' (read-only)' : ''}` : '(none)'}`,
         ...(activeCanvas
           ? [
               `  canvas: ${activeCanvas.fullPath}`,
@@ -642,7 +748,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
           : []),
         `Canvas count: ${payload.canvasCount}`,
         ...canvases.flatMap((c) => [
-          `  ${c.isActive ? '*' : '-'} ${c.name} (${c.nodeCount} cards)`,
+          `  ${c.isActive ? '*' : '-'} ${c.name}${c.readOnly ? ' (read-only)' : ''} (${c.nodeCount} cards)`,
           `    canvas: ${c.fullPath}`,
           `    markdown: ${c.compiledMarkdownPath} (${c.compiledMarkdownExists ? 'exists' : 'missing'})`,
           ...formatLinkedSubCanvases(c.linkedSubCanvases)
@@ -713,7 +819,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
             ? 'No canvases in this workspace'
             : items
                 .flatMap((c) => [
-                  `${c.isActive ? '*' : ' '} ${c.name} (${c.nodeCount} cards) [${c.fileName}]`,
+                  `${c.isActive ? '*' : ' '} ${c.name}${c.readOnly ? ' (read-only)' : ''} (${c.nodeCount} cards) [${c.fileName}]`,
                   `    canvas: ${c.fullPath}`,
                   `    markdown: ${c.compiledMarkdownPath} (${c.compiledMarkdownExists ? 'exists' : 'missing'})`,
                   ...formatLinkedSubCanvases(c.linkedSubCanvases)
@@ -762,13 +868,23 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         )
         const doc = readCanvasFile(canvasPath, workspaceFolder)
         const summary = summarizeDocForRead(canvasPath, doc)
-        const cards = summary.cards as Array<{ cid: string; title: string; color: string }>
+        const cards = summary.cards as Array<{
+          cid: string
+          title: string
+          color: string
+          aiEditable: boolean
+          locked: boolean
+        }>
         const edges = summary.edges as Array<{ fromCid: string; toCid: string; label: string }>
         const bounds = summary.bounds as { recommendedAppendX: number; empty: boolean }
         const text = [
-          `Canvas: ${summary.canvasName} (${summary.cardCount} cards, ${summary.edgeCount} edges)`,
+          `Canvas: ${summary.canvasName}${summary.readOnly ? ' (read-only)' : ''} (${summary.cardCount} cards, ${summary.edgeCount} edges)`,
           `Recommended append start X: ${bounds.recommendedAppendX}`,
-          ...cards.map((c) => `  [${c.cid}] ${c.title || '(untitled)'} (${c.color})`),
+          ...cards.map((c) => {
+            const perms = [c.aiEditable ? 'editable' : '', c.locked ? 'locked' : ''].filter(Boolean)
+            const permSuffix = perms.length > 0 ? ` [${perms.join(', ')}]` : ''
+            return `  [${c.cid}] ${c.title || '(untitled)'} (${c.color})${permSuffix}`
+          }),
           ...edges.map((e) => `  ${e.fromCid} -> ${e.toCid}${e.label ? ` : ${e.label}` : ''}`)
         ].join('\n')
         return { exitCode: 0, stdout: formatOut(summary, asJson, text), stderr: '' }
@@ -792,7 +908,8 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
           canvasName,
           mode: modeRaw as CompileMode,
           maxBodyChars,
-          subCanvases
+          subCanvases,
+          baseDir: workspaceFolder
         })
         const shouldWrite = getBoolFlag(parsed.flags, 'write')
         const written = shouldWrite
@@ -816,25 +933,27 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         if (!desiredName || !desiredName.trim()) {
           throw new Error('Missing new canvas name: workhome canvas create <name>')
         }
-        fs.mkdirSync(workspaceFolder, { recursive: true })
+        const canvasesDir = getWorkspaceCanvasesDir(workspaceFolder)
+        fs.mkdirSync(canvasesDir, { recursive: true })
+        ensureWorkbenchGitignore(workspaceFolder)
         const base = sanitizeCanvasBaseName(desiredName)
         const allowSuffix = getBoolFlag(parsed.flags, 'allow-suffix')
         let candidate = `${base}.canvas`
-        if (fs.existsSync(path.join(workspaceFolder, candidate))) {
+        if (fs.existsSync(path.join(canvasesDir, candidate))) {
           if (!allowSuffix) {
             throw new Error(
               `Canvas "${candidate}" already exists. The CLI refuses to overwrite existing canvases; pick another name or pass --allow-suffix to auto-number`
             )
           }
           let suffix = 2
-          while (fs.existsSync(path.join(workspaceFolder, candidate))) {
+          while (fs.existsSync(path.join(canvasesDir, candidate))) {
             candidate = `${base}-${suffix}.canvas`
             suffix += 1
           }
         }
         const targetPath = assertInsideWorkspace(
           workspaceFolder,
-          path.join(workspaceFolder, candidate)
+          path.join(canvasesDir, candidate)
         )
         const batch = readBatchPayload(parsed.flags, cwd, workspaceFolder, io.stdinText)
         let doc = createEmptyCanvasDoc()
@@ -934,6 +1053,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         const gap = getNumberFlag(parsed.flags, 'gap') ?? 180
         const applied = withFileLockSync(canvasPath, () => {
           const baseDoc = readCanvasFile(canvasPath, workspaceFolder)
+          assertWritableCanvas(baseDoc, canvasPath)
           const next = appendSubgraphToDoc(baseDoc, batch, {
             cidPrefix,
             direction,
@@ -1007,9 +1127,16 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         const node = resolveNodeByRef(doc.nodes ?? [], ref)
         if (!node) throw new Error(`Card not found: "${ref}"`)
         const summary = summarizeDocForRead(canvasPath, doc)
-        const card = (summary.cards as Array<{ id: string; cid: string; title: string; body: string }>).find(
-          (c) => c.id === node.id
-        )!
+        const card = (
+          summary.cards as Array<{
+            id: string
+            cid: string
+            title: string
+            body: string
+            aiEditable: boolean
+            locked: boolean
+          }>
+        ).find((c) => c.id === node.id)!
         const edges = summary.edges as Array<{
           fromNode: string
           toNode: string
@@ -1020,8 +1147,10 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         const incoming = edges.filter((e) => e.toNode === node.id)
         const outgoing = edges.filter((e) => e.fromNode === node.id)
         const payload = { canvasPath, card, incoming, outgoing }
+        const perms = [card.aiEditable ? 'editable' : '', card.locked ? 'locked' : ''].filter(Boolean)
+        const permSuffix = perms.length > 0 ? ` [${perms.join(', ')}]` : ''
         const text = [
-          `[${card.cid}] ${card.title}`,
+          `[${card.cid}] ${card.title}${permSuffix}`,
           card.body ? card.body : '(no body)',
           ...incoming.map((e) => `  <- ${e.fromCid}${e.label ? ` (${e.label})` : ''}`),
           ...outgoing.map((e) => `  -> ${e.toCid}${e.label ? ` (${e.label})` : ''}`)
@@ -1049,12 +1178,57 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         }
         const res = withFileLockSync(canvasPath, () => {
           const doc = readCanvasFile(canvasPath, workspaceFolder)
+          assertWritableCanvas(doc, canvasPath)
           const next = appendCardToDoc(doc, cardInput)
           saveCanvasFile(canvasPath, next.nextDoc, workspaceFolder)
           return next
         })
         const payload = { ok: true, action: 'card.add', canvasPath, card: res.card }
         const text = `Added card [${res.card.cid}] ${res.card.title} (${res.card.color}) @ (${res.card.x}, ${res.card.y})`
+        return { exitCode: 0, stdout: formatOut(payload, asJson, text), stderr: '' }
+      }
+
+      if (action === 'edit') {
+        const ref = rest[0]
+        if (!ref) {
+          throw new Error('Missing card CID or node ID: workhome card edit <cid|id> [options]')
+        }
+        if (rest.length > 1) {
+          throw new Error(`Unexpected positional argument "${rest[1]}"`)
+        }
+        const patch: CardEditPatch = {
+          title: getOptionalStringValueFlag(parsed.flags, 'title'),
+          body: getOptionalStringValueFlag(parsed.flags, 'body'),
+          tag: getOptionalStringValueFlag(parsed.flags, 'tag'),
+          color: getOptionalStringValueFlag(parsed.flags, 'color') as CardColorPreset | undefined,
+          collapsed: parseOptionalBoolFlag(parsed.flags, 'collapsed')
+        }
+        const res = withFileLockSync(canvasPath, () => {
+          const doc = readCanvasFile(canvasPath, workspaceFolder)
+          assertWritableCanvas(doc, canvasPath)
+          const target = resolveNodeByRef(doc.nodes ?? [], ref)
+          if (!target) {
+            throw new Error(`Card not found: "${ref}"`)
+          }
+          const cid = target['x-wb']?.cid || target.id
+          if (target['x-wb']?.aiEditable !== true) {
+            throw new CliPermissionError(
+              'CARD_NOT_AI_EDITABLE',
+              `Card [${cid}] is protected (not marked AI-editable). Use \`workhome canvas propose\` to annotate side-by-side, or ask the user to authorize AI editing on this card.`
+            )
+          }
+          if (target['x-wb']?.locked === true) {
+            throw new CliPermissionError(
+              'CARD_LOCKED',
+              `Card [${cid}] is locked and cannot be edited.`
+            )
+          }
+          const next = editAuthorizedCardInDoc(doc, ref, patch)
+          saveCanvasFile(canvasPath, next.nextDoc, workspaceFolder)
+          return next
+        })
+        const payload = { ok: true, action: 'card.edit', canvasPath, card: res.updatedCard }
+        const text = `Edited AI-editable card [${res.updatedCard.cid}] ${res.updatedCard.title} (${res.updatedCard.color})`
         return { exitCode: 0, stdout: formatOut(payload, asJson, text), stderr: '' }
       }
 
@@ -1123,6 +1297,7 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
         }
         const res = withFileLockSync(canvasPath, () => {
           const doc = readCanvasFile(canvasPath, workspaceFolder)
+          assertWritableCanvas(doc, canvasPath)
           const next = appendEdgeToDoc(doc, edgeInput)
           if (!next.skipped) {
             saveCanvasFile(canvasPath, next.nextDoc, workspaceFolder)
@@ -1147,6 +1322,13 @@ export function runCli(argv: string[], io: CliIo = {}): CliRunResult {
 
     throw new Error(`Unknown command "${resource}"; run \`workhome --help\` for all commands`)
   } catch (err) {
+    if (err instanceof CliPermissionError) {
+      return {
+        exitCode: err.exitCode,
+        stdout: '',
+        stderr: formatError(err.message, asJson, err.code)
+      }
+    }
     const msg = err instanceof Error ? err.message : String(err)
     return {
       exitCode: 1,

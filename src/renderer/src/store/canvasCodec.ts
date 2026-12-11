@@ -35,12 +35,36 @@ export function rawDocToFlow(doc: CanvasDoc): {
   nodes: WorkbenchNode[]
   edges: WorkbenchEdge[]
   nextCid: number
+  readOnly: boolean
 } {
-  const rawNodes = (doc.nodes ?? []).filter((n) => n.type !== 'group')
+  const allRaw = doc.nodes ?? []
+  const rawGroups = allRaw.filter((n) => n.type === 'group')
+  const rawNodes = allRaw.filter((n) => n.type !== 'group')
   const usedCids = new Set<string>()
   let maxCNum = 0
 
-  const nodes: WorkbenchNode[] = rawNodes.map((n) => {
+  const groupNodes: WorkbenchNode[] = rawGroups.map((g) => {
+    const locked = g['x-wb']?.locked === true
+    return {
+      id: g.id,
+      type: 'group',
+      zIndex: -1,
+      position: { x: Math.round(g.x ?? 0), y: Math.round(g.y ?? 0) },
+      width: Math.max(200, Math.round(g.width ?? 420)),
+      height: Math.max(140, Math.round(g.height ?? 280)),
+      draggable: !locked,
+      deletable: !locked,
+      data: {
+        cid: '',
+        title: g.label ?? g['x-wb']?.title ?? '',
+        body: '',
+        colorPreset: g['x-wb']?.colorPreset ?? 'stone',
+        ...(locked ? { locked: true } : {})
+      }
+    }
+  })
+
+  const cardNodes: WorkbenchNode[] = rawNodes.map((n) => {
     const norm = normalizeCardCid(n['x-wb']?.cid)
     let cid: string
     if (norm && !usedCids.has(norm)) {
@@ -67,12 +91,17 @@ export function rawDocToFlow(doc: CanvasDoc): {
       : rawFile
         ? fileNameTitle(rawFile)
         : (rawUrl ?? '')
+    const locked = n['x-wb']?.locked === true
+    const aiEditable = n['x-wb']?.aiEditable === true
+    const subCanvasReadOnly = n['x-wb']?.subCanvasReadOnly === true
     return {
       id: n.id,
       type: 'card',
       position: { x: Math.round(n.x ?? 0), y: Math.round(n.y ?? 0) },
       width: Math.max(180, Math.round(n.width ?? 260)),
       height: Math.max(88, Math.round(n.height ?? 130)),
+      draggable: !locked,
+      deletable: !locked,
       data: {
         cid,
         title: title || fallbackTitle,
@@ -82,16 +111,21 @@ export function rawDocToFlow(doc: CanvasDoc): {
         collapsed: n['x-wb']?.collapsed ?? false,
         ...(linkedCanvasFile ? { linkedCanvasFile } : {}),
         ...(rawFile ? { rawNodeType: 'file' as const, rawFile } : {}),
-        ...(rawUrl ? { rawNodeType: 'link' as const, rawUrl } : {})
+        ...(rawUrl ? { rawNodeType: 'link' as const, rawUrl } : {}),
+        ...(aiEditable ? { aiEditable: true } : {}),
+        ...(locked ? { locked: true } : {}),
+        ...(subCanvasReadOnly ? { subCanvasReadOnly: true } : {})
       }
     }
   })
 
   const alloc = Math.max(doc['x-wb']?.nextCid ?? 1, maxCNum + 1)
 
-  const nodeIds = new Set(nodes.map((n) => n.id))
+  // Groups render behind cards; edges only connect card nodes (never groups)
+  const nodes: WorkbenchNode[] = [...groupNodes, ...cardNodes]
+  const cardIds = new Set(cardNodes.map((n) => n.id))
   const edges: WorkbenchEdge[] = (doc.edges ?? [])
-    .filter((e) => nodeIds.has(e.fromNode) && nodeIds.has(e.toNode))
+    .filter((e) => cardIds.has(e.fromNode) && cardIds.has(e.toNode))
     .map((e) => {
       const legacyKind = e['x-wb']?.kind
       const fallbackLabel = legacyKind ? LEGACY_KIND_LABEL[legacyKind] ?? '' : ''
@@ -110,15 +144,36 @@ export function rawDocToFlow(doc: CanvasDoc): {
       }
     })
 
-  return { nodes, edges, nextCid: alloc }
+  return { nodes, edges, nextCid: alloc, readOnly: doc['x-wb']?.readOnly === true }
 }
 
 export function flowToRawDoc(
   nodes: WorkbenchNode[],
   edges: WorkbenchEdge[],
-  nextCid: number
+  nextCid: number,
+  opts?: { readOnly?: boolean }
 ): CanvasDoc {
   const rawNodes: CanvasNodeRaw[] = nodes.map((n) => {
+    if (n.type === 'group') {
+      const w = Math.round(n.measured?.width ?? n.width ?? 420)
+      const h = Math.round(n.measured?.height ?? n.height ?? 280)
+      const label = n.data.title?.trim() ?? ''
+      return {
+        id: n.id,
+        type: 'group',
+        ...(label ? { label } : {}),
+        x: Math.round(n.position.x),
+        y: Math.round(n.position.y),
+        width: w,
+        height: h,
+        'x-wb': {
+          cid: '',
+          title: label,
+          colorPreset: n.data.colorPreset,
+          ...(n.data.locked ? { locked: true } : {})
+        }
+      }
+    }
     const w = Math.round(n.measured?.width ?? n.width ?? 260)
     const h = Math.round(n.measured?.height ?? n.height ?? 130)
     const linkedCanvasFile = n.data.linkedCanvasFile
@@ -156,7 +211,10 @@ export function flowToRawDoc(
         body: n.data.body,
         tag: n.data.tag,
         colorPreset: n.data.colorPreset,
-        collapsed: n.data.collapsed
+        collapsed: n.data.collapsed,
+        ...(n.data.aiEditable ? { aiEditable: true } : {}),
+        ...(n.data.locked ? { locked: true } : {}),
+        ...(n.data.subCanvasReadOnly ? { subCanvasReadOnly: true } : {})
       }
     }
   })
@@ -191,7 +249,8 @@ export function flowToRawDoc(
   return {
     'x-wb': {
       version: 1,
-      nextCid
+      nextCid,
+      ...(opts?.readOnly ? { readOnly: true } : {})
     },
     nodes: rawNodes,
     edges: rawEdges

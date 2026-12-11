@@ -22,7 +22,6 @@ import {
   type EdgeStyle,
   type FeedScopeMode,
   type GridSnapMode,
-  type TerminalComposerSendKey,
   type TerminalRightClickMode,
   type ThemeMode,
   type UiLocale
@@ -444,43 +443,6 @@ export function SettingsDialog(): React.JSX.Element {
                         className="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--border-focus)] focus:outline-none select-text"
                       />
                     </SettingBlock>
-                  </SettingGroup>
-
-                  <SettingGroup title={t('settings.group.terminalComposer')}>
-                    <SettingRow
-                      label={t('settings.terminal.composerEnabled.enable')}
-                      desc={t('settings.terminal.composerEnabled.desc')}
-                    >
-                      <Toggle
-                        checked={settings.terminalComposerEnabled}
-                        onChange={(v) => updateSettings({ terminalComposerEnabled: v })}
-                      />
-                    </SettingRow>
-
-                    <fieldset
-                      disabled={!settings.terminalComposerEnabled}
-                      className={cn(
-                        'm-0 border-0 p-0 transition-opacity',
-                        !settings.terminalComposerEnabled && 'opacity-45'
-                      )}
-                    >
-                      <SettingRow
-                        label={t('settings.terminal.composerSendKey.label')}
-                        desc={t('settings.terminal.composerSendKey.desc')}
-                      >
-                        <Segmented<TerminalComposerSendKey>
-                          value={settings.terminalComposerSendKey}
-                          onChange={(v) => updateSettings({ terminalComposerSendKey: v })}
-                          options={[
-                            {
-                              value: 'ctrl-enter',
-                              label: t('settings.terminal.composerSendKey.ctrlEnter')
-                            },
-                            { value: 'enter', label: t('settings.terminal.composerSendKey.enter') }
-                          ]}
-                        />
-                      </SettingRow>
-                    </fieldset>
                   </SettingGroup>
                 </>
               )}

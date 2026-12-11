@@ -1,16 +1,6 @@
 import type { DockSlice, RightTab, WorkbenchSliceCreator } from '../types'
-import { useTerminalDraftStore } from '../terminalDraftStore'
+import { allocateUniqueTabTitle } from '@/lib/terminalTabTitle'
 import { tIn } from '../i18n'
-
-/**
- * Single cross-store cleanup point: whenever the dock tab set changes, drop
- * composer drafts/history whose terminal tab no longer exists.
- */
-function reconcileTerminalDrafts(tabs: RightTab[]): void {
-  useTerminalDraftStore.getState().reconcileTabs(
-    tabs.filter((tab) => tab.type === 'terminal').map((tab) => tab.id)
-  )
-}
 
 export function makeTabId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`
@@ -69,6 +59,35 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
       }
     }),
 
+  setTerminalAutoTitle: (tabId, baseTitle, markCommandNamed = false) =>
+    set((s) => {
+      const target = s.rightTabs.find((t) => t.id === tabId)
+      if (!target || target.type !== 'terminal') return {}
+      if (target.customTitle) return {}
+      if (!markCommandNamed && target.autoCommandNamed) return {}
+      const trimmed = baseTitle.trim()
+      if (!trimmed) return {}
+      const locale = get().settings.locale
+      const otherTitles = s.rightTabs
+        .filter((t) => t.type === 'terminal' && t.id !== tabId)
+        .map((t) => (t.titleKey ? tIn(locale, t.titleKey, t.titleParams) : t.title))
+        .filter(Boolean)
+      const uniqueTitle = allocateUniqueTabTitle(trimmed, otherTitles)
+      return {
+        rightTabs: s.rightTabs.map((t) =>
+          t.id === tabId && t.type === 'terminal'
+            ? {
+                ...t,
+                title: uniqueTitle,
+                titleKey: undefined,
+                titleParams: undefined,
+                ...(markCommandNamed ? { autoCommandNamed: true } : {})
+              }
+            : t
+        )
+      }
+    }),
+
   openNewRightTab: () =>
     set((s) => {
       // Reuse existing newtab if it's already active
@@ -104,21 +123,25 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
     const id = replaceTabId ?? makeTabId(kind)
     let nextTab: RightTab
     if (kind === 'terminal') {
-      const termCount = s.rightTabs.filter((t) => t.type === 'terminal').length
+      const locale = get().settings.locale
+      const existingTermTitles = s.rightTabs
+        .filter((t) => t.type === 'terminal' && t.id !== replaceTabId)
+        .map((t) => (t.titleKey ? tIn(locale, t.titleKey, t.titleParams) : t.title))
+        .filter(Boolean)
+      const base = tIn(locale, 'tab.terminal')
+      const uniqueTitle = allocateUniqueTabTitle(base, existingTermTitles)
       nextTab =
-        termCount === 0
+        uniqueTitle === base
           ? {
               id,
               type: 'terminal',
-              title: tIn(get().settings.locale, 'tab.terminal'),
+              title: base,
               titleKey: 'tab.terminal'
             }
           : {
               id,
               type: 'terminal',
-              title: tIn(get().settings.locale, 'terminal.indexedName', { count: termCount + 1 }),
-              titleKey: 'terminal.indexedName',
-              titleParams: { count: termCount + 1 }
+              title: uniqueTitle
             }
     } else if (kind === 'files') {
       nextTab = { id, type: 'files', title: tIn(get().settings.locale, 'tab.files'), titleKey: 'tab.files' }
@@ -257,7 +280,6 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
     if (closingTab?.type === 'terminal') {
       get().clearFedDocsForTerminal(tabId)
     }
-    reconcileTerminalDrafts(get().rightTabs)
   },
 
   closeOtherRightTabs: (keepTabId) => {
@@ -280,7 +302,6 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
     for (const id of removedTermIds) {
       get().clearFedDocsForTerminal(id)
     }
-    reconcileTerminalDrafts(get().rightTabs)
   },
 
   closeAllRightTabs: () => {
@@ -304,7 +325,6 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
     for (const id of removedTermIds) {
       get().clearFedDocsForTerminal(id)
     }
-    reconcileTerminalDrafts(get().rightTabs)
   },
 
   closeFileTabsUnderPath: (targetPath) => {
@@ -334,6 +354,5 @@ export const createDockSlice: WorkbenchSliceCreator<DockSlice> = (set, get) => (
         activeRightTabId: activeOk ? s.activeRightTabId : remaining[0].id
       }
     })
-    reconcileTerminalDrafts(get().rightTabs)
   }
 })

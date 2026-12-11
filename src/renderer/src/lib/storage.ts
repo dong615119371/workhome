@@ -45,7 +45,8 @@ export const STORAGE_KEYS = {
     rightDockOpen: 'wb-rightdock-open',
     rightDockMaximized: 'wb-rightdock-max',
     sidebarWidth: 'wb-sidebar-width-px',
-    rightDockWidth: 'wb-terminal-width-px'
+    rightDockWidth: 'wb-terminal-width-px',
+    recentWorkspaces: 'wb-recent-workspaces-v1'
   },
   /** Tier 3 — session / per-tab UI transient state (`sessionStorage`). */
   session: {
